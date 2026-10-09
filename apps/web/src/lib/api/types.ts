@@ -30,6 +30,9 @@ export interface ServiceDTO {
   durationMinutes: number;
   basePricePaise: number;
   isBookableOnline: boolean;
+  /** Prisma Decimal, serialised as a string. */
+  gstRate?: string | number;
+  sacCode?: string;
 }
 
 export interface DoctorDTO {
@@ -152,6 +155,8 @@ export interface PatientSummary {
   phone: string;
   email?: string | null;
   dateOfBirth?: string | null;
+  gender?: string | null;
+  city?: string | null;
   createdAt?: string;
 }
 
@@ -163,6 +168,10 @@ export interface AnalyticsDTO {
     newPatients: number;
     noShowRate: number;
     pendingApprovals: number;
+    /** Live counters, independent of the selected range. */
+    totalPatients: number;
+    appointmentsToday: number;
+    outstandingPaise: number;
     change: { appointments: number | null; revenue: number | null; newPatients: number | null; noShowRate: number };
   };
   daily: { date: string; total: number; completed: number; confirmed: number; pending: number; cancelled: number; noShow: number }[];

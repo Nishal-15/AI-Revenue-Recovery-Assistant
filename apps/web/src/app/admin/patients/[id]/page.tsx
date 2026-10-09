@@ -2,9 +2,11 @@
 
 import { can, clinicalNoteSchema, prescriptionSchema } from '@aesthetiq/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertOctagon, Download, FileText, Image as ImageIcon, Lock, Pill, Plus, Upload } from 'lucide-react';
+import { AlertOctagon, CalendarPlus, Download, FileText, Image as ImageIcon, Lock, Pill, Plus, Upload } from 'lucide-react';
+import Link from 'next/link';
 import { use, useState } from 'react';
 import { RiskPill } from '@/components/admin/appointment-actions';
+import { PatientEditDialog } from '@/components/admin/patient-edit-dialog';
 import { Odontogram } from '@/components/admin/odontogram';
 import { PageTitle, statusTone } from '@/components/admin/shell';
 import { Button } from '@/components/ui/button';
@@ -29,6 +31,10 @@ interface PatientDetail {
   gender: string;
   bloodGroup?: string | null;
   city?: string | null;
+  addressLine?: string | null;
+  postalCode?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
   allergies: { id: string; substance: string; severity: string; reaction?: string | null }[];
   medications: { id: string; name: string; dosage?: string | null; active: boolean }[];
   medicalHistory?: { conditions: string[]; smoker?: boolean | null; bloodThinners?: boolean | null } | null;
@@ -54,6 +60,7 @@ export default function PatientRecordPage({ params }: { params: Promise<{ id: st
   const p = useApiQuery<PatientDetail>(['patient', id], `/patients/${id}`);
   const t = useApiQuery<Timeline>(['timeline', id], can(role, 'record:read') ? `/patients/${id}/timeline` : null);
   const chart = useApiQuery<{ teeth: { tooth: number; condition: string; surfaces: string[]; notes?: string }[] }>(['chart', id], can(role, 'record:read') ? `/patients/${id}/chart` : null);
+  const [editing, setEditing] = useState(false);
   const invoices = useApiQuery<Paged<InvoiceDTO>>(['invoices', id], can(role, 'billing:read') ? `/billing/invoices?patientId=${id}` : null);
 
   if (p.isLoading) return <Skeleton className="h-96" />;
@@ -66,7 +73,24 @@ export default function PatientRecordPage({ params }: { params: Promise<{ id: st
       <PageTitle
         title={`${pt.firstName} ${pt.lastName}`}
         subtitle={`${pt.patientCode} · ${age(pt.dateOfBirth) ?? '—'} y · ${titleCase(pt.gender)} · ${pt.phone}${pt.bloodGroup ? ` · ${pt.bloodGroup}` : ''}`}
+        actions={
+          <div className="flex gap-2">
+            {can(role, 'appointment:create') && (
+              <Button asChild size="sm" variant="ink">
+                <Link href={`/admin/appointments/new?patientId=${pt.id}`}>
+                  <CalendarPlus /> Book
+                </Link>
+              </Button>
+            )}
+            {can(role, 'patient:update') && (
+              <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+                Edit details
+              </Button>
+            )}
+          </div>
+        }
       />
+      {editing && <PatientEditDialog patient={pt} onClose={() => setEditing(false)} />}
 
       {severe.length > 0 && (
         <div role="alert" className="mb-6 flex items-start gap-3 rounded-2xl border border-red-300 bg-red-50 p-4 text-sm text-red-900">

@@ -121,7 +121,7 @@ export interface DemoState {
   consents: { id: string; patientId: string; code: string; title: string; signedAt: string }[];
   leads: { id: string; name: string; phone: string; source: string; interest: string; status: string; createdAt: string }[];
   audit: { id: string; action: string; actor: string; role: string; entity?: string; createdAt: string; ip: string }[];
-  notifications: { id: string; channel: string; template: string; status: string; createdAt: string; recipient: string }[];
+  notifications: { id: string; channel: string; template: string; status: string; createdAt: string; recipient: string; error?: string; attempts?: number }[];
   marketingDrafts: { id: string; kind: string; topic: string; createdAt: string; status: string; content: unknown }[];
 }
 
@@ -413,7 +413,10 @@ export function generate(now = new Date()): DemoState {
       id: `ntf_${i}`,
       channel: pick(['WHATSAPP', 'WHATSAPP', 'SMS', 'EMAIL']),
       template: pick(['appointment_confirmed', 'appointment_reminder', 'appointment_requested', 'payment_receipt', 'invoice_issued']),
-      status: pick(['DELIVERED', 'DELIVERED', 'READ', 'SENT', 'FAILED']),
+      // Demo mode never pretends a message was delivered.
+      status: 'SKIPPED',
+      error: 'Demo mode — not sent',
+      attempts: 1,
       createdAt: iso(new Date(now.getTime() - i * 53 * 60_000)),
       recipient: '***' + String(1000 + i).slice(-4),
     })),

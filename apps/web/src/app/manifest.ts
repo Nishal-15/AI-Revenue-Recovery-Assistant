@@ -3,10 +3,10 @@ import { site } from '@/lib/site-config';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: site.name,
+    name: `Dental OS · ${site.name}`,
     short_name: site.shortName,
     description: site.description,
-    start_url: '/portal',
+    start_url: '/',
     display: 'standalone',
     background_color: '#06090f',
     theme_color: '#06090f',

@@ -1,6 +1,20 @@
-import { Body, ConflictException, Controller, Delete, Get, Module, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Module,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { createStaffSchema } from '@aesthetiq/shared';
+import { canManageRole, createStaffSchema, STAFF_ROLES, type Role } from '@aesthetiq/shared';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { AuthUser } from '../../common/auth-user';
@@ -12,28 +26,40 @@ import { AuthService } from '../auth/auth.service';
 import { TokenService } from '../auth/token.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
+const staffRole = z.enum(STAFF_ROLES as [Role, ...Role[]]);
+
 const updateStaffSchema = z.object({
-  role: z.enum(['SUPER_ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'FINANCE']).optional(),
+  role: staffRole.optional(),
   status: z.enum(['ACTIVE', 'SUSPENDED', 'DEACTIVATED']).optional(),
   firstName: z.string().trim().min(1).max(80).optional(),
   lastName: z.string().trim().min(1).max(80).optional(),
-  phone: z.string().optional(),
+  phone: z.string().regex(/^\+?[1-9]\d{7,14}$/).optional(),
   department: z.string().max(80).optional(),
   designation: z.string().max(80).optional(),
 });
 
-const listQuery = z.object({ role: z.enum(['SUPER_ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'FINANCE']).optional() });
-
+const listQuery = z.object({ role: staffRole.optional() });
 const shiftSchema = z.object({ startsAt: z.iso.datetime(), endsAt: z.iso.datetime(), note: z.string().max(200).optional() });
 
 const staffSelect = {
   id: true, email: true, phone: true, firstName: true, lastName: true, role: true, status: true,
   mfaEnabled: true, lastLoginAt: true, createdAt: true,
   staffProfile: { select: { department: true, designation: true, employeeCode: true } },
-  doctor: { select: { id: true, slug: true } },
+  doctor: { select: { id: true, slug: true, specialization: true } },
 } as const;
 
-/** Staff management: invite, change role, suspend (revokes sessions instantly), shifts. */
+/** Default consulting week for a newly invited doctor: Mon–Sat 10:00–18:00, lunch 13:00–14:00. Editable later. */
+const DEFAULT_WINDOWS = [1, 2, 3, 4, 5, 6].flatMap((dayOfWeek) => [
+  { dayOfWeek, startMinute: 600, endMinute: 1080, kind: 'WORK' as const },
+  { dayOfWeek, startMinute: 780, endMinute: 840, kind: 'BREAK' as const, label: 'Lunch' },
+]);
+
+const slugify = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+
+/**
+ * Staff management: invite, change role, suspend (revokes sessions instantly), MFA reset, shifts.
+ * Hierarchy: only a Super Admin may create or modify Super Admin / Clinic Admin accounts.
+ */
 @ApiTags('staff')
 @ApiBearerAuth()
 @Controller('staff')
@@ -45,6 +71,12 @@ export class UsersController {
     private readonly notifications: NotificationsService,
   ) {}
 
+  private assertManageable(actor: AuthUser, targetRole: Role) {
+    if (!canManageRole(actor.role, targetRole)) {
+      throw new ForbiddenException('Only a Super Admin can create or change administrator accounts');
+    }
+  }
+
   @Get()
   @RequirePermissions('user:manage')
   list(@Query(new ZodPipe(listQuery)) q: z.infer<typeof listQuery>) {
@@ -55,39 +87,67 @@ export class UsersController {
     });
   }
 
-  /** Invite: creates the account with an unusable password and emails a set-password link. */
+  /** Invite: creates the account with an unusable password and sends a single-use set-password link. */
   @Post()
   @RequirePermissions('user:manage')
   @Audit({ action: 'staff.invite', entityType: 'User' })
-  async invite(@Body(new ZodPipe(createStaffSchema)) body: z.infer<typeof createStaffSchema>) {
+  async invite(@Body(new ZodPipe(createStaffSchema)) body: z.infer<typeof createStaffSchema>, @CurrentUser() actor: AuthUser) {
+    this.assertManageable(actor, body.role);
+    if (body.role === 'DOCTOR' && !body.doctor) throw new BadRequestException('Specialisation and registration number are required for doctors');
     if (await this.prisma.user.findUnique({ where: { email: body.email } })) throw new ConflictException('A user with this email exists');
-    const user = await this.prisma.user.create({
-      data: {
-        ...body,
-        status: 'ACTIVE',
-        passwordHash: await this.auth.hashPassword(randomBytes(32).toString('hex')),
-        staffProfile: { create: {} },
-      },
-      select: staffSelect,
-    });
+    const { doctor, ...userData } = body;
+    const passwordHash = await this.auth.hashPassword(randomBytes(32).toString('hex'));
     const token = randomBytes(32).toString('base64url');
-    await this.prisma.passwordReset.create({
-      data: { userId: user.id, tokenHash: createHash('sha256').update(token).digest('hex'), expiresAt: new Date(Date.now() + 72 * 3_600_000) },
+
+    const user = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: { ...userData, status: 'ACTIVE', passwordHash, staffProfile: { create: { designation: doctor?.specialization } } },
+      });
+      if (body.role === 'DOCTOR' && doctor) {
+        const base = slugify(`dr ${body.firstName} ${body.lastName}`);
+        const taken = await tx.doctor.count({ where: { slug: { startsWith: base } } });
+        await tx.doctor.create({
+          data: {
+            userId: created.id,
+            slug: taken ? `${base}-${taken + 1}` : base,
+            displayName: `${body.firstName} ${body.lastName}`,
+            specialization: doctor.specialization,
+            registrationNumber: doctor.registrationNumber,
+            qualifications: [],
+            bio: '',
+            services: { create: doctor.serviceIds.map((serviceId) => ({ serviceId })) },
+            scheduleWindows: { create: DEFAULT_WINDOWS },
+          },
+        });
+      }
+      await tx.passwordReset.create({
+        data: { userId: created.id, tokenHash: createHash('sha256').update(token).digest('hex'), expiresAt: new Date(Date.now() + 72 * 3_600_000) },
+      });
+      return tx.user.findUniqueOrThrow({ where: { id: created.id }, select: staffSelect });
     });
-    await this.notifications.dispatch({
-      template: 'password_reset',
-      recipients: { email: user.email },
-      data: { firstName: user.firstName, link: `${env().APP_URL}/reset-password?token=${token}&welcome=1` },
-      userId: user.id,
-    });
-    return user;
+
+    const link = `${env().APP_URL}/reset-password?token=${token}&welcome=1`;
+    await this.notifications.dispatch({ template: 'password_reset', recipients: { email: user.email }, data: { firstName: user.firstName, link }, userId: user.id });
+    // Without an email provider (local development) the link is handed to the inviting
+    // administrator to pass on securely. In production it is only ever emailed.
+    return { ...user, setupLink: env().EMAIL_PROVIDER === 'console' ? link : undefined };
   }
 
   @Patch(':id')
   @RequirePermissions('user:manage')
   @Audit({ action: 'staff.update', entityType: 'User', idParam: 'id' })
   async update(@Param('id') id: string, @Body(new ZodPipe(updateStaffSchema)) body: z.infer<typeof updateStaffSchema>, @CurrentUser() actor: AuthUser) {
-    if (id === actor.id && (body.role || body.status)) throw new ConflictException('You cannot change your own role or status');
+    if (id === actor.id && ((body.role && body.role !== actor.role) || (body.status && body.status !== 'ACTIVE'))) throw new ConflictException('You cannot change your own role or status');
+    const target = await this.prisma.user.findUnique({ where: { id }, select: { role: true, status: true } });
+    if (!target || target.role === 'PATIENT') throw new NotFoundException('Staff member not found');
+    this.assertManageable(actor, target.role);
+    const roleChanged = !!body.role && body.role !== target.role;
+    const statusChanged = !!body.status && body.status !== target.status;
+    if (roleChanged) {
+      this.assertManageable(actor, body.role!);
+      // A doctor's clinical profile, schedule and appointments hang off the role.
+      if (target.role === 'DOCTOR' || body.role === 'DOCTOR') throw new ConflictException('Doctor accounts are created by invitation and cannot change role; deactivate instead');
+    }
     const { department, designation, ...userFields } = body;
     const user = await this.prisma.user.update({
       where: { id },
@@ -97,8 +157,8 @@ export class UsersController {
       },
       select: staffSelect,
     });
-    if (body.status && body.status !== 'ACTIVE') await this.tokens.revokeAllForUser(id);
-    if (body.role) await this.tokens.revokeAllForUser(id); // force re-login with new permissions
+    // Role or status changes take effect immediately: existing sessions are revoked.
+    if (roleChanged || (statusChanged && body.status !== 'ACTIVE')) await this.tokens.revokeAllForUser(id);
     return user;
   }
 
@@ -106,7 +166,10 @@ export class UsersController {
   @Post(':id/reset-mfa')
   @RequirePermissions('user:manage')
   @Audit({ action: 'staff.mfa.reset', entityType: 'User', idParam: 'id' })
-  async resetMfa(@Param('id') id: string) {
+  async resetMfa(@Param('id') id: string, @CurrentUser() actor: AuthUser) {
+    const target = await this.prisma.user.findUnique({ where: { id }, select: { role: true } });
+    if (!target) throw new NotFoundException();
+    this.assertManageable(actor, target.role);
     await this.prisma.user.update({ where: { id }, data: { mfaEnabled: false, mfaSecretEnc: null, mfaRecoveryHashes: [] } });
     await this.tokens.revokeAllForUser(id);
     return { ok: true };

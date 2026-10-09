@@ -57,6 +57,20 @@ function AnalyticsDashboard() {
         <div className="grid gap-4 md:grid-cols-4">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-32 rounded-2xl" />)}</div>
       ) : (
         <div className={cn('space-y-6 transition-opacity', q.isFetching && 'opacity-60')}>
+          <div className="grid gap-4 sm:grid-cols-3" aria-label="Right now">
+            <Link href="/admin/appointments" className="rounded-2xl border border-ink-900/[0.06] bg-white p-5 transition hover:bg-porcelain-50">
+              <p className="text-sm text-ink-500">Appointments today</p>
+              <p className="mt-2 text-3xl font-semibold text-ink-900">{d.kpis.appointmentsToday.toLocaleString('en-IN')}</p>
+            </Link>
+            <Link href="/admin/patients" className="rounded-2xl border border-ink-900/[0.06] bg-white p-5 transition hover:bg-porcelain-50">
+              <p className="text-sm text-ink-500">Registered patients</p>
+              <p className="mt-2 text-3xl font-semibold text-ink-900">{d.kpis.totalPatients.toLocaleString('en-IN')}</p>
+            </Link>
+            <Link href="/admin/billing" className="rounded-2xl border border-ink-900/[0.06] bg-white p-5 transition hover:bg-porcelain-50">
+              <p className="text-sm text-ink-500">Outstanding balances</p>
+              <p className="mt-2 text-3xl font-semibold text-ink-900">{compactINR(d.kpis.outstandingPaise)}</p>
+            </Link>
+          </div>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
             <div className="sm:col-span-2 xl:col-span-1">
               <StatTile hero label="Revenue collected" value={compactINR(d.kpis.revenuePaise)} delta={d.kpis.change.revenue} trend={d.revenue.slice(-12).map((r) => r.netPaise)} />

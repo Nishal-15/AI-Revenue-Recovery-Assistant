@@ -4,10 +4,10 @@ import { loginSchema } from '@aesthetiq/shared';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/primitives';
-import { api, ApiError } from '@/lib/api/client';
+import { api, ApiError, refreshSession } from '@/lib/api/client';
 import type { LoginResult, SessionPayload } from '@/lib/api/types';
 import { isDemo } from '@/lib/site-config';
 import { homeFor, useAuth } from '@/stores/auth-store';
@@ -28,6 +28,18 @@ export function LoginForm() {
   const [mfaToken, setMfaToken] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+
+  // Already signed in (valid refresh cookie)? Skip the form and go to the right dashboard.
+  useEffect(() => {
+    let active = true;
+    void refreshSession().then((s) => {
+      if (active && s) finish(s);
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const finish = (s: SessionPayload) => {
     setSession(s);
@@ -81,8 +93,9 @@ export function LoginForm() {
     <div>
       {stage === 'password' && (
         <>
-          <h1 className="text-5xl text-ink-900">Welcome back</h1>
-          <p className="mt-3 text-ink-500">Sign in to your patient portal or the clinic workspace.</p>
+          <p className="eyebrow text-champagne-700">Dental OS</p>
+          <h1 className="mt-3 text-5xl text-ink-900">Sign in</h1>
+          <p className="mt-3 text-ink-500">Clinic staff and patients sign in here. You’ll be taken to your dashboard.</p>
           <form
             className="mt-10 space-y-5"
             onSubmit={(e) => {

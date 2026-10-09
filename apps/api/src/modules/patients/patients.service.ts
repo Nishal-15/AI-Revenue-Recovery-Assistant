@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { PatientCreateInput } from '@aesthetiq/shared';
-import { Prisma } from '@prisma/client';
+import { Prisma, type Gender } from '@prisma/client';
 import { escapeLike } from '../../common/access';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PatientCodeService } from './patient-code.service';
@@ -104,18 +104,28 @@ export class PatientsService {
     });
   }
 
-  async list(page: number, pageSize: number) {
+  async list(q: { page: number; pageSize: number; gender?: Gender; city?: string; registeredFrom?: string; registeredTo?: string; hasUpcoming?: boolean }) {
+    const where: Prisma.PatientWhereInput = {
+      deletedAt: null,
+      gender: q.gender,
+      city: q.city ? { equals: q.city, mode: 'insensitive' } : undefined,
+      createdAt: {
+        gte: q.registeredFrom ? new Date(`${q.registeredFrom}T00:00:00Z`) : undefined,
+        lt: q.registeredTo ? new Date(new Date(`${q.registeredTo}T00:00:00Z`).getTime() + 86_400_000) : undefined,
+      },
+      appointments: q.hasUpcoming ? { some: { startsAt: { gte: new Date() }, status: { in: ['PENDING', 'CONFIRMED'] } } } : undefined,
+    };
     const [items, total] = await Promise.all([
       this.prisma.patient.findMany({
-        where: { deletedAt: null },
+        where,
         orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-        select: { id: true, patientCode: true, firstName: true, lastName: true, phone: true, email: true, createdAt: true, dateOfBirth: true },
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        select: { id: true, patientCode: true, firstName: true, lastName: true, phone: true, email: true, createdAt: true, dateOfBirth: true, gender: true, city: true },
       }),
-      this.prisma.patient.count({ where: { deletedAt: null } }),
+      this.prisma.patient.count({ where }),
     ]);
-    return { items, total, page, pageSize };
+    return { items, total, page: q.page, pageSize: q.pageSize };
   }
 
   /**

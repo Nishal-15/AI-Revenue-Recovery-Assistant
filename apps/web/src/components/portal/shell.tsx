@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarDays, ClipboardList, FileHeart, FileSignature, Home, LogOut, Pill, Receipt, UserRound } from 'lucide-react';
+import { CalendarDays, CalendarPlus, ClipboardList, FileHeart, FileSignature, Home, LogOut, Pill, Receipt, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -15,6 +15,7 @@ import { useAuth } from '@/stores/auth-store';
 
 const NAV = [
   { href: '/portal', label: 'Overview', Icon: Home },
+  { href: '/portal/book', label: 'Book a visit', Icon: CalendarPlus },
   { href: '/portal/appointments', label: 'Appointments', Icon: CalendarDays },
   { href: '/portal/treatment-plans', label: 'Treatment plans', Icon: ClipboardList },
   { href: '/portal/prescriptions', label: 'Prescriptions', Icon: Pill },

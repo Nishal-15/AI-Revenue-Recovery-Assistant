@@ -15,6 +15,9 @@ updates:
   - package-ecosystem: docker
     directory: /apps/web
     schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /apps/site
+    schedule: { interval: weekly }
   - package-ecosystem: terraform
     directory: /infra/terraform
     schedule: { interval: monthly }

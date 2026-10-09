@@ -12,6 +12,7 @@ import { services as serviceContent } from '@/content/services';
 import { api, ApiError, refreshSession } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/hooks';
 import type { AppointmentDTO, AvailabilityDTO, DoctorDTO, ServiceDTO, SlotDTO } from '@/lib/api/types';
+import { websiteUrl } from '@/lib/site-config';
 import { CLINIC_TZ, cn, fmt, fmtDateTime, inr } from '@/lib/utils';
 import { useAuth } from '@/stores/auth-store';
 import { useBooking, type Preference } from '@/stores/booking-store';
@@ -122,7 +123,7 @@ export function BookingWizard() {
             ))}
           </div>
           <p className="mt-8 text-sm text-ink-500">
-            In pain or swelling? <Link href="/emergency" className="font-semibold text-champagne-700 underline underline-offset-4">Get emergency care today</Link>.
+            In pain or swelling? <a href={`${websiteUrl}/emergency`} className="font-semibold text-champagne-700 underline underline-offset-4">Get emergency care today</a>.
           </p>
         </section>
       )}
@@ -448,7 +449,7 @@ function DetailsStep({ service, doctor, onBooked }: { service: ServiceDTO; docto
           </p>
         ) : (
           <p className="mt-3 text-ink-500">
-            Already a patient? <Link href="/login?next=/book" className="font-semibold text-champagne-700 underline underline-offset-4">Sign in</Link> to book faster.
+            Already a patient? <Link href="/?next=/portal/book" className="font-semibold text-champagne-700 underline underline-offset-4">Sign in</Link> to book faster.
           </p>
         )}
 
@@ -497,7 +498,7 @@ function DetailsStep({ service, doctor, onBooked }: { service: ServiceDTO; docto
         </Field>
         <div className="mt-6 space-y-3">
           <Checkbox id="whatsapp" name="whatsapp" defaultChecked label="Send my confirmation and reminders on WhatsApp too." />
-          <Checkbox id="consent" name="consent" label={<>I agree to be contacted about this booking and accept the <Link href="/privacy-policy" target="_blank" className="underline">privacy policy</Link>.</>} />
+          <Checkbox id="consent" name="consent" label={<>I agree to be contacted about this booking and accept the <a href={`${websiteUrl}/privacy-policy`} target="_blank" rel="noreferrer" className="underline">privacy policy</a>.</>} />
           {errors.consentToContact && (
             <p role="alert" className="text-xs font-medium text-danger">
               {errors.consentToContact}

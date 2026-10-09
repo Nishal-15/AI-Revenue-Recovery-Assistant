@@ -151,7 +151,7 @@ function requireUser(token: string | null, ...roles: Role[]) {
   return u!;
 }
 
-const STAFF: Role[] = ['SUPER_ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'FINANCE'];
+const STAFF: Role[] = ['SUPER_ADMIN', 'CLINIC_ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'FINANCE'];
 
 function transition(a: DemoAppointment, to: AppointmentStatus, note?: string) {
   if (!canTransition(a.status, to)) fail(409, `Cannot move a ${a.status.toLowerCase()} appointment to ${to.toLowerCase()}`);
@@ -162,7 +162,9 @@ function transition(a: DemoAppointment, to: AppointmentStatus, note?: string) {
       id: `ntf_${Date.now()}_${i}`,
       channel,
       template: `appointment_${to.toLowerCase()}`,
-      status: 'SENT',
+      status: 'SKIPPED',
+      error: 'Demo mode — not sent',
+      attempts: 1,
       createdAt: new Date().toISOString(),
       recipient: '***' + load().patients.find((p) => p.id === a.patientId)!.phone.slice(-4),
     })),
@@ -261,6 +263,9 @@ function analytics(params: URLSearchParams) {
       newPatients: Math.max(newPatients, 9),
       noShowRate: pct(noShow, completed + noShow),
       pendingApprovals: s.appointments.filter((a) => a.status === 'PENDING' && new Date(a.startsAt) > new Date()).length,
+      totalPatients: s.patients.length,
+      appointmentsToday: s.appointments.filter((a) => a.startsAt.slice(0, 10) === to && !['CANCELLED', 'REJECTED'].includes(a.status)).length,
+      outstandingPaise: s.invoices.filter((i) => ['ISSUED', 'PARTIALLY_PAID'].includes(i.status)).reduce((x, i) => x + i.totalPaise - i.amountPaidPaise, 0),
       change: { appointments: 8.4, revenue: 12.7, newPatients: 15.2, noShowRate: -1.3 },
     },
     daily: [...byDay.entries()].sort().map(([date, e]) => ({
@@ -435,7 +440,43 @@ route('POST', '/appointments', ({ body, token }) => {
     history: [{ toStatus: 'PENDING', at: new Date().toISOString(), note: 'Booked via website' }],
   };
   s.appointments.push(a);
-  s.notifications.unshift({ id: `ntf_${Date.now()}`, channel: 'WHATSAPP', template: 'appointment_requested', status: 'SENT', createdAt: new Date().toISOString(), recipient: '***' + s.patients.find((x) => x.id === patientId)!.phone.slice(-4) });
+  s.notifications.unshift({ id: `ntf_${Date.now()}`, channel: 'WHATSAPP', template: 'appointment_requested', status: 'SKIPPED', error: 'Demo mode — not sent', attempts: 1, createdAt: new Date().toISOString(), recipient: '***' + s.patients.find((x) => x.id === patientId)!.phone.slice(-4) });
+  save();
+  return apptDTO(a);
+});
+route('POST', '/appointments/staff', ({ body, token }) => {
+  requireUser(token, ...STAFF);
+  const s = load();
+  const sv = svc(String(body.serviceId));
+  const start = new Date(String(body.start));
+  const check = checkSlot(clinicCalendar(), doctorCalendar(doc(String(body.doctorId)).slug, s.appointments), start, sv.durationMinutes, sv.bufferMinutes, {
+    now: new Date(),
+    minLeadMinutes: 0,
+    date: localDateISO(start, TZ),
+    startMinute: localMinuteOfDay(start, TZ),
+  });
+  if (!check.ok) fail(409, 'That time is no longer available. Please pick another slot.', `SLOT_${check.reason}`);
+  const patientId = String(body.patientId ?? '');
+  if (!s.patients.some((x) => x.id === patientId)) fail(404, 'Patient not found');
+  const a: DemoAppointment = {
+    id: `apt_${Date.now()}`,
+    reference: generateBookingReference(),
+    patientId,
+    doctorId: String(body.doctorId),
+    serviceId: String(body.serviceId),
+    startsAt: start.toISOString(),
+    endsAt: new Date(start.getTime() + sv.durationMinutes * 60_000).toISOString(),
+    bufferMinutes: sv.bufferMinutes,
+    status: 'CONFIRMED',
+    source: 'RECEPTION',
+    mode: 'IN_CLINIC',
+    patientNotes: body.notes as string | undefined,
+    noShowRisk: 0.08,
+    noShowDrivers: [],
+    createdAt: new Date().toISOString(),
+    history: [{ toStatus: 'CONFIRMED', at: new Date().toISOString(), note: 'Booked by front desk' }],
+  };
+  s.appointments.push(a);
   save();
   return apptDTO(a);
 });
@@ -693,6 +734,26 @@ route('GET', '/staff', ({ token }) => {
     ...DEMO_ACCOUNTS.filter((a) => a.role !== 'PATIENT').map((a, i) => ({ id: `usr_${i}`, email: a.email, firstName: a.firstName, lastName: a.lastName, role: a.role, status: 'ACTIVE', mfaEnabled: true, lastLoginAt: new Date(Date.now() - i * 3_600_000).toISOString(), staffProfile: { designation: a.label } })),
     ...CATALOG_DOCTORS.slice(1).map((d, i) => ({ id: `usr_doc_${i}`, email: d.email, firstName: d.firstName, lastName: d.lastName, role: 'DOCTOR', status: 'ACTIVE', mfaEnabled: i % 2 === 0, lastLoginAt: new Date(Date.now() - (i + 2) * 7_200_000).toISOString(), staffProfile: { designation: d.specialization } })),
   ];
+});
+const demoWindows = new Map<string, { dayOfWeek: number; startMinute: number; endMinute: number; kind: string; label?: string }[]>();
+const defaultWindows = () =>
+  [1, 2, 3, 4, 5, 6].flatMap((d) => [
+    { dayOfWeek: d, startMinute: 600, endMinute: 1080, kind: 'WORK' },
+    { dayOfWeek: d, startMinute: 780, endMinute: 840, kind: 'BREAK', label: 'Lunch' },
+  ]);
+route('GET', '/scheduling/doctors/:id/windows', ({ params }) => demoWindows.get(params.id!) ?? defaultWindows());
+route('PUT', '/scheduling/doctors/:id/windows', ({ params, body }) => {
+  demoWindows.set(params.id!, body.windows as never);
+  return demoWindows.get(params.id!);
+});
+route('PATCH', '/staff/:id', ({ params, body }) => ({ id: params.id, ...body }));
+route('POST', '/staff/:id/reset-mfa', () => ({ ok: true }));
+route('PATCH', '/patients/:id', ({ params, body, token }) => {
+  requireUser(token, ...STAFF);
+  const p = load().patients.find((x) => x.id === params.id) ?? fail(404, 'Patient not found');
+  Object.assign(p, body);
+  save();
+  return p;
 });
 route('POST', '/staff', ({ body }) => ({ id: `usr_${Date.now()}`, ...body, status: 'ACTIVE', mfaEnabled: false }));
 route('GET', '/audit', ({ token }) => (requireUser(token, 'SUPER_ADMIN'), { items: load().audit.map((a) => ({ ...a, actor: { firstName: a.actor, lastName: '', email: '' }, actorRole: a.role, entityId: a.entity })), total: load().audit.length }));

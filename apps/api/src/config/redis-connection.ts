@@ -3,7 +3,7 @@ import { env } from './env';
 
 /** BullMQ connection options from REDIS_URL (supports rediss:// TLS for ElastiCache in-transit encryption). */
 export function bullConnection(): RedisOptions {
-  const u = new URL(env().REDIS_URL);
+  const u = new URL(env().REDIS_URL ?? 'redis://localhost:6379');
   return {
     host: u.hostname,
     port: Number(u.port || 6379),

@@ -1,10 +1,6 @@
 import type { MetadataRoute } from 'next';
-import { site } from '@/lib/site-config';
 
+/** Dental OS is a private application — keep every route out of search engines. */
 export default function robots(): MetadataRoute.Robots {
-  return {
-    rules: [{ userAgent: '*', allow: '/', disallow: ['/admin', '/portal', '/api/', '/login', '/register', '/reset-password'] }],
-    sitemap: `${site.url}/sitemap.xml`,
-    host: site.url,
-  };
+  return { rules: [{ userAgent: '*', disallow: '/' }] };
 }

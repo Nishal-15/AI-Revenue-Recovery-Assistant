@@ -2,13 +2,13 @@
   "ci": {
     "collect": {
       "url": [
-        "http://localhost:3000/",
-        "http://localhost:3000/services",
-        "http://localhost:3000/services/dental-implants",
-        "http://localhost:3000/doctors",
-        "http://localhost:3000/emergency",
-        "http://localhost:3000/blog/clear-aligners-or-braces",
-        "http://localhost:3000/book"
+        "http://localhost:3001/",
+        "http://localhost:3001/services",
+        "http://localhost:3001/services/dental-implants",
+        "http://localhost:3001/doctors",
+        "http://localhost:3001/emergency",
+        "http://localhost:3001/blog/clear-aligners-or-braces",
+        "http://localhost:3001/book"
       ],
       "numberOfRuns": 3,
       "settings": { "preset": "desktop" }

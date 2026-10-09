@@ -20,7 +20,10 @@ generator client {
 
 datasource db {
   provider   = "postgresql"
+  // Pooled URL for the running app; DIRECT_URL (unpooled) is used by `prisma migrate`.
+  // Without a pooler (local Postgres) set both to the same value.
   url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
   extensions = [pgcrypto, pg_trgm, btree_gist, citext]
 }
 
@@ -28,6 +31,7 @@ datasource db {
 
 enum Role {
   SUPER_ADMIN
+  CLINIC_ADMIN
   DOCTOR
   RECEPTIONIST
   NURSE

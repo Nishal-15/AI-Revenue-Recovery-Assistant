@@ -1,13 +1,7 @@
-import type { Metadata } from 'next';
-import { Suspense } from 'react';
-import { LoginForm } from '@/components/auth/login-form';
+import { redirect } from 'next/navigation';
 
-export const metadata: Metadata = { title: 'Sign in', robots: { index: false } };
-
-export default function LoginPage() {
-  return (
-    <Suspense>
-      <LoginForm />
-    </Suspense>
-  );
+/** Legacy URL: the sign-in page lives at the portal root. */
+export default async function LoginRedirect({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
+  const { next } = await searchParams;
+  redirect(next ? `/?next=${encodeURIComponent(next)}` : '/');
 }

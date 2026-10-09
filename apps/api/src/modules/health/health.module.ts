@@ -3,6 +3,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import type Redis from 'ioredis';
 import { Public } from '../../common/decorators';
+import { redisEnabled } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
 import { REDIS } from '../../redis/redis.module';
 
@@ -22,14 +23,35 @@ export class HealthController {
     return { status: 'ok' };
   }
 
-  /** Readiness: dependencies reachable (used by the load balancer). */
+  /**
+   * Readiness: database reachable and migrated, Redis reachable (or in-memory in dev).
+   * Returns 503 with details when anything is wrong. Never exposes credentials.
+   */
   @Get('ready')
   @Public()
   async ready() {
-    const checks = await Promise.allSettled([this.prisma.$queryRaw`SELECT 1`, this.redis.ping()]);
-    const [db, cache] = checks.map((c) => c.status === 'fulfilled');
-    if (!db || !cache) throw new ServiceUnavailableException({ db, redis: cache });
-    return { status: 'ok', db, redis: cache, version: process.env.APP_VERSION ?? 'dev' };
+    const started = Date.now();
+    const db = await this.prisma.$queryRaw<{ version: string }[]>`SELECT current_setting('server_version') AS version`
+      .then((r) => ({ ok: true, latencyMs: Date.now() - started, postgres: r[0]?.version }))
+      .catch(() => ({ ok: false as const }));
+    const migrations = db.ok
+      ? await this.prisma
+          .$queryRaw<{ applied: bigint; failed: bigint }[]>`
+            SELECT count(*) FILTER (WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL) AS applied,
+                   count(*) FILTER (WHERE finished_at IS NULL AND rolled_back_at IS NULL) AS failed
+            FROM _prisma_migrations`
+          .then((r) => ({ applied: Number(r[0]?.applied ?? 0), failed: Number(r[0]?.failed ?? 0) }))
+          .catch(() => ({ applied: 0, failed: 0, error: 'migrations table missing — run npm run db:migrate' }))
+      : undefined;
+    const redisOk = await this.redis.ping().then(() => true).catch(() => false);
+    const body = {
+      status: db.ok && redisOk && !migrations?.failed && !('error' in (migrations ?? {})) ? 'ok' : 'degraded',
+      database: { ...db, migrations },
+      redis: { ok: redisOk, mode: redisEnabled() ? 'redis' : 'in-memory (development)' },
+      version: process.env.APP_VERSION ?? 'dev',
+    };
+    if (body.status !== 'ok') throw new ServiceUnavailableException(body);
+    return body;
   }
 }
 

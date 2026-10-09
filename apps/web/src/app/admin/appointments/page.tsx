@@ -1,16 +1,18 @@
 'use client';
 
-import { localDateISO } from '@aesthetiq/shared';
-import { MessageSquareText, Video } from 'lucide-react';
+import { can, localDateISO } from '@aesthetiq/shared';
+import { CalendarPlus, MessageSquareText, Video } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { AppointmentActions, RiskPill } from '@/components/admin/appointment-actions';
 import { PageTitle, statusTone } from '@/components/admin/shell';
+import { Button } from '@/components/ui/button';
 import { Badge, Card, EmptyState, Skeleton } from '@/components/ui/primitives';
 import { useApiQuery } from '@/lib/api/hooks';
 import type { AppointmentDTO, Paged } from '@/lib/api/types';
 import { CLINIC_TZ, cn, fmtDateTime, titleCase } from '@/lib/utils';
+import { useAuth } from '@/stores/auth-store';
 
 const TABS = [
   { id: 'PENDING', label: 'Awaiting approval' },
@@ -20,6 +22,7 @@ const TABS = [
 ] as const;
 
 function AppointmentsInner() {
+  const role = useAuth((s) => s.user!.role);
   const params = useSearchParams();
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>((params.get('status') as 'PENDING') ?? 'PENDING');
   const [page, setPage] = useState(1);
@@ -32,7 +35,19 @@ function AppointmentsInner() {
 
   return (
     <>
-      <PageTitle title="Appointments" subtitle="Approve, reject or reschedule requests. Patients are notified on WhatsApp, SMS and email automatically." />
+      <PageTitle
+        title="Appointments"
+        subtitle="Approve, reject, reschedule or cancel. Patients are notified on WhatsApp, SMS and email when those providers are configured."
+        actions={
+          can(role, 'appointment:create') && (
+            <Button asChild variant="ink" size="sm">
+              <Link href="/admin/appointments/new">
+                <CalendarPlus /> New appointment
+              </Link>
+            </Button>
+          )
+        }
+      />
       <div className="mb-6 flex flex-wrap gap-2" role="tablist">
         {TABS.map((t) => (
           <button

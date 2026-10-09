@@ -45,7 +45,6 @@ export function SiteFooter() {
               ['/virtual-consultation', 'Virtual consultation'],
               ['/emergency', 'Emergency care'],
               ['/blog', 'Journal'],
-              ['/login', 'Patient portal'],
             ].map(([href, label]) => (
               <li key={href}>
                 <Link href={href} className="text-porcelain-200/75 hover:text-white">

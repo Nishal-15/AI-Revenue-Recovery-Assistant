@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { addDaysISO, dayOfWeekISO, localToUtc } from '@aesthetiq/shared';
+import { addDaysISO, dayOfWeekISO, localDateISO, localToUtc } from '@aesthetiq/shared';
 import { env } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -43,15 +43,23 @@ export class AnalyticsService {
       const missed = noShow.find((s) => s.status === 'NO_SHOW')?._count ?? 0;
       return { appointments: appts, revenuePaise: rev._sum.amountPaise ?? 0, newPatients, noShowRate: pct(missed, completed + missed) };
     };
-    const [current, previous, pending] = await Promise.all([
+    const todayStart = localToUtc(localDateISO(new Date(), tz), 0, tz);
+    const tomorrowStart = new Date(todayStart.getTime() + 86_400_000);
+    const [current, previous, pending, totalPatients, today, outstanding] = await Promise.all([
       period(from, to),
       period(prevFrom, from),
       this.prisma.appointment.count({ where: { status: 'PENDING', startsAt: { gte: new Date() } } }),
+      this.prisma.patient.count({ where: { deletedAt: null } }),
+      this.prisma.appointment.count({ where: { startsAt: { gte: todayStart, lt: tomorrowStart }, status: { notIn: ['REJECTED', 'CANCELLED'] } } }),
+      this.prisma.invoice.aggregate({ where: { status: { in: ['ISSUED', 'PARTIALLY_PAID'] } }, _sum: { totalPaise: true, amountPaidPaise: true } }),
     ]);
     const delta = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
     return {
       ...current,
       pendingApprovals: pending,
+      totalPatients,
+      appointmentsToday: today,
+      outstandingPaise: (outstanding._sum.totalPaise ?? 0) - (outstanding._sum.amountPaidPaise ?? 0),
       change: {
         appointments: delta(current.appointments, previous.appointments),
         revenue: delta(current.revenuePaise, previous.revenuePaise),

@@ -7,10 +7,23 @@
  * Patients get "own" permissions only — ownership is enforced in the services.
  */
 
-export const ROLES = ['SUPER_ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'FINANCE', 'PATIENT'] as const;
+export const ROLES = ['SUPER_ADMIN', 'CLINIC_ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'FINANCE', 'PATIENT'] as const;
 export type Role = (typeof ROLES)[number];
 
-export const STAFF_ROLES: readonly Role[] = ['SUPER_ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'FINANCE'];
+export const STAFF_ROLES: readonly Role[] = ['SUPER_ADMIN', 'CLINIC_ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'FINANCE'];
+
+/** Administrator roles may only be granted or changed by a Super Admin. */
+export const ADMIN_ROLES: readonly Role[] = ['SUPER_ADMIN', 'CLINIC_ADMIN'];
+
+export const ROLE_LABELS: Record<Role, string> = {
+  SUPER_ADMIN: 'Super Admin',
+  CLINIC_ADMIN: 'Clinic Admin',
+  DOCTOR: 'Doctor',
+  RECEPTIONIST: 'Receptionist',
+  NURSE: 'Nurse',
+  FINANCE: 'Finance',
+  PATIENT: 'Patient',
+};
 
 export const PERMISSIONS = [
   // Patients & records
@@ -124,8 +137,12 @@ const FINANCE: Permission[] = [
 
 const PATIENT: Permission[] = ['self:read', 'self:book', 'self:pay', 'self:consent'];
 
+/** Clinic Admin runs the clinic: everything except platform-level settings. */
+const CLINIC_ADMIN: Permission[] = PERMISSIONS.filter((p) => !p.startsWith('self:') && p !== 'settings:manage');
+
 export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
   SUPER_ADMIN: new Set(PERMISSIONS.filter((p) => !p.startsWith('self:'))),
+  CLINIC_ADMIN: new Set(CLINIC_ADMIN),
   DOCTOR: new Set(DOCTOR),
   RECEPTIONIST: new Set(RECEPTIONIST),
   NURSE: new Set(NURSE),
@@ -139,6 +156,12 @@ export function can(role: Role, permission: Permission): boolean {
 
 export function canAll(role: Role, permissions: readonly Permission[]): boolean {
   return permissions.every((p) => can(role, p));
+}
+
+/** Whether `actor` may create, modify or assign an account with `target` role. */
+export function canManageRole(actor: Role, target: Role): boolean {
+  if (!can(actor, 'user:manage') || target === 'PATIENT') return false;
+  return actor === 'SUPER_ADMIN' || !ADMIN_ROLES.includes(target);
 }
 
 export function isStaff(role: Role): boolean {

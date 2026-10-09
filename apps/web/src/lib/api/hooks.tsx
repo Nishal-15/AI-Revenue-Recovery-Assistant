@@ -66,7 +66,7 @@ export function useRequireSession(area: 'portal' | 'admin') {
   }, [status, setStatus]);
 
   useEffect(() => {
-    if (status === 'anonymous') router.replace(`/login?next=/${area}`);
+    if (status === 'anonymous') router.replace(`/?next=/${area}`);
     if (status === 'authenticated' && user) {
       const isPatient = user.role === 'PATIENT';
       if (area === 'portal' && !isPatient) router.replace(homeFor(user));

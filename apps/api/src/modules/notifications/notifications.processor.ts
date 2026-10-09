@@ -1,13 +1,10 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
-import type { NotificationChannel } from '@aesthetiq/shared';
 import { Job, UnrecoverableError } from 'bullmq';
-import { env } from '../../config/env';
-import { PrismaService } from '../../prisma/prisma.service';
 import { JOB_REMINDER, JOB_SEND, NOTIFICATIONS_QUEUE } from './notifications.constants';
-import { appointmentTemplateData, NotificationsService } from './notifications.service';
-import { ChannelRouter, ProviderError } from './providers';
-import type { TemplateData, TemplateKey } from './templates';
+import { NotificationSender } from './notification-sender';
+import { NotificationsService } from './notifications.service';
+import { ProviderError } from './providers';
 
 interface SendJob {
   notificationId: string;
@@ -24,8 +21,7 @@ export class NotificationsProcessor extends WorkerHost {
   private readonly logger = new Logger(NotificationsProcessor.name);
 
   constructor(
-    private readonly prisma: PrismaService,
-    private readonly router: ChannelRouter,
+    private readonly sender: NotificationSender,
     private readonly notifications: NotificationsService,
   ) {
     super();
@@ -43,58 +39,19 @@ export class NotificationsProcessor extends WorkerHost {
   }
 
   private async send(job: Job<SendJob>) {
-    const n = await this.prisma.notification.findUnique({ where: { id: job.data.notificationId } });
-    if (!n || ['SENT', 'DELIVERED', 'READ', 'SKIPPED'].includes(n.status)) return 'noop';
+    const finalAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
     try {
-      const result = await this.router.send(
-        n.channel as NotificationChannel,
-        n.recipient,
-        n.template as TemplateKey,
-        n.payload as TemplateData,
-      );
-      await this.prisma.notification.update({
-        where: { id: n.id },
-        data: {
-          status: result.skipped ? 'SKIPPED' : 'SENT',
-          provider: result.provider,
-          providerMessageId: result.messageId,
-          attempts: { increment: 1 },
-          sentAt: new Date(),
-          error: null,
-        },
-      });
-      return result;
+      return await this.sender.deliver(job.data.notificationId, finalAttempt);
     } catch (err) {
-      const retryable = !(err instanceof ProviderError) || err.retryable;
-      const final = !retryable || job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
-      await this.prisma.notification.update({
-        where: { id: n.id },
-        data: { status: final ? 'FAILED' : 'QUEUED', error: String(err).slice(0, 500), attempts: { increment: 1 } },
-      });
-      if (!retryable) throw new UnrecoverableError(String(err));
+      if (err instanceof ProviderError && !err.retryable) throw new UnrecoverableError(String(err));
       throw err;
     }
   }
 
   private async reminder(job: Job<ReminderJob>) {
     const { appointmentId, offsetHours, startsAt } = job.data;
-    const a = await this.notifications.loadAppointment(appointmentId);
-    // Stale if cancelled, not yet approved, or moved since the job was scheduled.
-    if (!a || a.status !== 'CONFIRMED' || a.startsAt.toISOString() !== startsAt) return 'stale';
-
-    const relative = offsetHours >= 48 ? 'in 2 days' : offsetHours >= 24 ? 'tomorrow' : 'in 2 hours';
-    const channels: NotificationChannel[] = offsetHours >= 48 ? ['WHATSAPP', 'SMS', 'EMAIL'] : ['WHATSAPP', 'SMS'];
-    await this.notifications.dispatch({
-      template: 'appointment_reminder',
-      data: appointmentTemplateData(a, { relative, phone: env().CLINIC_PHONE }),
-      recipients: { email: a.patient.email, phone: a.patient.phone },
-      optIns: { whatsapp: a.patient.whatsappOptIn, sms: a.patient.smsOptIn, email: a.patient.emailOptIn },
-      channels,
-      patientId: a.patientId,
-      appointmentId: a.id,
-      dedupeKey: `reminder:${a.id}:${offsetHours}h:${a.startsAt.getTime()}`,
-    });
-    this.logger.log(`Reminder T-${offsetHours}h queued for ${a.reference}`);
-    return 'queued';
+    const sent = await this.notifications.sendReminder(appointmentId, offsetHours, startsAt);
+    if (sent) this.logger.log(`Reminder T-${offsetHours}h queued for ${appointmentId}`);
+    return sent ? 'queued' : 'stale';
   }
 }

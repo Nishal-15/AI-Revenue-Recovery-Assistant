@@ -1,7 +1,7 @@
 import { assertTransition, canTransition, generateBookingReference } from './appointments';
 import { computeInvoice, emiSchedule } from './billing';
 import { financialYearLabel, formatInvoiceNumber, formatPatientCode, parsePatientCode } from './identifiers';
-import { can, mfaRequiredFor } from './rbac';
+import { can, canManageRole, mfaRequiredFor } from './rbac';
 import { predictNoShow, trainNoShowModel } from './scheduling/no-show';
 import { bookingRequestSchema, registerPatientSchema } from './schemas';
 
@@ -46,6 +46,14 @@ describe('rbac', () => {
     expect(can('PATIENT', 'patient:read')).toBe(false);
     expect(can('SUPER_ADMIN', 'audit:read')).toBe(true);
     expect(mfaRequiredFor('DOCTOR')).toBe(true);
+    expect(mfaRequiredFor('CLINIC_ADMIN')).toBe(true);
+    expect(can('CLINIC_ADMIN', 'user:manage')).toBe(true);
+    expect(can('CLINIC_ADMIN', 'settings:manage')).toBe(false);
+    expect(canManageRole('CLINIC_ADMIN', 'RECEPTIONIST')).toBe(true);
+    expect(canManageRole('CLINIC_ADMIN', 'SUPER_ADMIN')).toBe(false);
+    expect(canManageRole('CLINIC_ADMIN', 'CLINIC_ADMIN')).toBe(false);
+    expect(canManageRole('SUPER_ADMIN', 'CLINIC_ADMIN')).toBe(true);
+    expect(canManageRole('RECEPTIONIST', 'NURSE')).toBe(false);
     expect(mfaRequiredFor('PATIENT')).toBe(false);
   });
 });

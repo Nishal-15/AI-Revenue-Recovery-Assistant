@@ -1,0 +1,143 @@
+# 07 · Running Dental OS on Windows (hosted PostgreSQL)
+
+This guide takes a Windows 10/11 machine from a fresh clone to a working Dental OS connected to a hosted PostgreSQL database (Neon is used as the example; Supabase works the same way). No Docker is required.
+
+| App | Folder | URL |
+|---|---|---|
+| **Dental OS portal** (staff workspace + patient portal) | `apps/web` | http://localhost:3000 (sign-in page is the root `/`) |
+| **API** | `apps/api` | http://localhost:4000/api/v1 · Swagger UI: http://localhost:4000/api/docs |
+| **Health check** | | http://localhost:4000/api/v1/health/ready |
+| Public marketing website (separate app, optional) | `apps/site` | http://localhost:3001 |
+
+## 1. Prerequisites
+
+- **Node.js 20 or newer** (22 LTS recommended): https://nodejs.org. Check with `node -v`.
+- **Git**.
+- A **Neon** account: https://neon.tech (free tier is fine for development).
+
+Redis is optional in development. Without `REDIS_URL` the API uses an in-memory fallback and an in-process scheduler for reminders; the API logs a warning saying so. Production requires Redis (the API refuses to start without it when `NODE_ENV=production`).
+
+## 2. Create the database (Neon)
+
+1. In Neon, create a **Project** (region close to the clinic, e.g. *AWS Asia Pacific (Singapore)* or *Mumbai*) and a database, e.g. `dentalos`.
+2. Open **Dashboard → Connect**. You need **two** connection strings for the same database:
+   - **Pooled** (toggle *Connection pooling* **on**; the host contains `-pooler`). This becomes `DATABASE_URL`.
+   - **Direct** (pooling **off**). This becomes `DIRECT_URL`; Prisma uses it for migrations.
+3. Keep the strings private. Do **not** paste them into chat, tickets, screenshots or any frontend code.
+
+## 3. Environment variables
+
+The repository already contains `.env` (git-ignored) with freshly generated secrets. If it is missing, copy `.env.example` to `.env` and follow the comments inside it to generate secrets.
+
+Open `.env` in a text editor and fill in:
+
+```dotenv
+# Pooled (host contains -pooler)
+DATABASE_URL=postgresql://USER:PASSWORD@ep-xxxx-pooler.REGION.aws.neon.tech/dentalos?sslmode=require&pgbouncer=true&connect_timeout=15
+# Direct (no -pooler)
+DIRECT_URL=postgresql://USER:PASSWORD@ep-xxxx.REGION.aws.neon.tech/dentalos?sslmode=require
+# Optional in development; required in production
+REDIS_URL=
+```
+
+| Variable | Required | Notes |
+|---|---|---|
+| `DATABASE_URL` | yes | Pooled connection. Used at runtime. |
+| `DIRECT_URL` | yes for hosted DBs | Direct connection. Used by `prisma migrate`. |
+| `JWT_ACCESS_SECRET`, `JWT_MFA_SECRET` | yes | ≥ 32 random characters each (pre-generated in `.env`). |
+| `FIELD_ENCRYPTION_KEY` | yes | 32-byte base64 key for encrypted fields such as MFA secrets (pre-generated). **Back it up**: losing it makes encrypted data unreadable. |
+| `APP_URL` | yes | Portal URL used in emails and links (`http://localhost:3000`). |
+| `WEBSITE_URL` | no | Public website, used for "book again" links (`http://localhost:3001`). |
+| `CORS_ORIGINS` | yes | Comma-separated origins allowed to call the API (`http://localhost:3000`). |
+| `EMAIL_PROVIDER` | yes | `console` in development. Invitation and reset links are then printed by the API and shown to the inviting admin. Use `ses`/`smtp` in production. |
+| `REDIS_URL` | prod only | e.g. Upstash `rediss://…`. |
+| `WHATSAPP_*`, `MSG91_*`, `RAZORPAY_*`, `S3_*`, `ANTHROPIC_API_KEY` | no | Leave blank until you have the accounts (see §9). |
+
+Credentials live **only** in `.env` on the server. The frontend never receives them: the browser talks to the API, and the API talks to the database.
+
+## 4. Install, migrate, seed
+
+Run these from the repository root (`aesthetiq-foundation`) in PowerShell or Windows Terminal:
+
+```powershell
+npm install
+npm run db:generate      # Prisma client
+npm run db:migrate       # prisma migrate deploy: applies pending migrations, never resets data
+npm run db:status        # should list 3 migrations, "Database schema is up to date"
+npm run db:seed          # services catalogue, consent templates, default opening hours, holidays
+```
+
+- `db:migrate` uses `prisma migrate deploy`. It only applies new migrations and **never drops or resets data**.
+- `db:seed` is safe to re-run. It upserts services and templates, and only creates opening hours if none exist. It does **not** create doctors or an administrator. (`npm run db:seed -- --demo-doctors` adds five placeholder doctors for a demo database only.)
+- Never run `prisma migrate reset` or `prisma migrate dev` against a database with real data.
+
+## 5. Create the first administrator
+
+```powershell
+npm run admin:create
+```
+
+The script asks for email, first name, last name and password. The password is typed hidden and must have at least 12 characters with upper-case, lower-case and a number. It is hashed with Argon2id; nothing is stored in files or logs. The script **refuses to run once a Super Admin exists**, so it cannot be used to add a second, hidden admin. The creation is written to the audit log.
+
+## 6. Start
+
+Use two terminals, both at the repository root:
+
+```powershell
+npm run dev:api          # API on http://localhost:4000
+```
+
+```powershell
+npm run dev:web          # Dental OS on http://localhost:3000
+```
+
+Optional:
+
+```powershell
+npm run dev:site         # public website on http://localhost:3001
+npm run dev:worker       # background worker (only when REDIS_URL is set)
+```
+
+Check the API: open http://localhost:4000/api/v1/health/ready. You should see `"status":"ok"`, the Postgres version, `"migrations":{"applied":3,"failed":0}` and the Redis mode. If the database is unreachable, the API log explains why (wrong password, host unreachable, SSL required, database missing) with the password masked.
+
+## 7. First sign-in
+
+1. Open http://localhost:3000. The root page is the sign-in page.
+2. Sign in with the administrator you created. Staff accounts must enrol in two-factor authentication, so you are taken to **Security** to scan the QR code with Google Authenticator, Microsoft Authenticator or 1Password. **Save the recovery codes.**
+3. Under **Staff → Invite staff**, add your team (roles: Clinic Admin, Doctor, Receptionist, Nurse, Finance). For doctors, enter the specialisation, registration number and services; default hours are Mon–Sat 10:00–18:00 with a 13:00–14:00 break, editable via **Hours**. With `EMAIL_PROVIDER=console`, the set-password link is shown once in the dialog; share it privately. It expires in 72 hours.
+4. Patients create their own portal account at http://localhost:3000/register, or reception registers them under **Patients → Register patient**. Each patient receives a backend-generated ID: `AF-YYYY-NNNNNN`.
+
+After sign-in, each role lands on its own home: patients on `/portal`, staff on `/admin`. Navigation and API access follow the role's permissions (`packages/shared/src/rbac.ts`). The API enforces every permission; the UI only hides what you cannot use.
+
+## 8. Verify end-to-end (optional, creates test data)
+
+`apps/api/scripts/verify-e2e.mjs` exercises the running API against the real database with 65 checks: patients, IDs, appointment conflicts, RBAC, billing, dashboard, audit chain and rate limiting. It creates records labelled **E2E** (`@e2e.test` emails, `+91 99990…` numbers), so run it against a development database or branch, **not one holding real patients**. Neon makes this easy: create a *branch* of the database and point `.env` at it.
+
+```powershell
+$env:E2E_ADMIN_EMAIL="you@clinic.com"; $env:E2E_ADMIN_PASSWORD="…"; $env:E2E_ADMIN_TOTP_SECRET="…"   # TOTP secret only if MFA is already enabled
+npm run verify:e2e
+```
+
+## 9. Features that need external credentials
+
+| Feature | Variables | Without them |
+|---|---|---|
+| WhatsApp confirmations, reminders, cancellations, reschedules | `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | Messages are recorded with status **SKIPPED: "Provider not configured"**, never shown as sent. See [08 · WhatsApp](08-whatsapp.md). |
+| SMS (MSG91, DLT) | `MSG91_*` | SKIPPED |
+| Email | `EMAIL_PROVIDER=ses` + AWS credentials, or SMTP | Printed to the API console (development only) |
+| Online card/UPI payments | `RAZORPAY_*` | Staff can still record cash/UPI/card payments manually |
+| X-ray/document uploads | `S3_*` (any S3-compatible store) | Upload endpoints return an error |
+| AI receptionist / marketing drafts | `ANTHROPIC_API_KEY` | AI features are disabled |
+| Reminders via queue and worker | `REDIS_URL` | In-process scheduler checks every 5 minutes (single API instance only) |
+
+## 10. Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `P1001 Can't reach database server` | Wrong host, or the Neon compute is suspended (it wakes on connect; retry). Check that the URL has no spaces or quotes. |
+| `P1000 Authentication failed` | Wrong user or password. Copy the string again from Neon → Connect. |
+| `P1011 / SSL` errors | Add `sslmode=require` to both URLs. |
+| `prepared statement "s0" already exists` | Add `pgbouncer=true` to the **pooled** `DATABASE_URL`. |
+| Migrations hang or fail on the pooled URL | `DIRECT_URL` must be the direct (non-pooler) string. |
+| `A Super Admin already exists` | Sign in and invite staff from **Staff**. To recover a lost admin login, use the password reset link (email) or ask another Super Admin to reset MFA. |
+| Sign-in page keeps reloading | The API isn't running, or `CORS_ORIGINS`/`APP_URL` don't match the portal URL. |

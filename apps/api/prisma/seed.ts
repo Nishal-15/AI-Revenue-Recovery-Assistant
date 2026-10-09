@@ -1,8 +1,7 @@
 /**
- * Seeds clinic configuration: services, doctors (+ schedules), opening hours,
- * consent templates, holidays and the first super-admin account.
- *
- *   SEED_ADMIN_EMAIL=owner@clinic.in SEED_ADMIN_PASSWORD='…' npm run db:seed
+ * Seeds clinic configuration: services, opening hours, consent templates and
+ * holidays. Creates NO user accounts — use `npm run admin:create` for the first
+ * administrator. `--demo-doctors` adds the placeholder doctors (demos only).
  *
  * Idempotent — safe to re-run; it upserts by natural keys.
  */
@@ -62,12 +61,13 @@ async function main() {
     serviceIds.set(s.slug, row.id);
   }
 
-  // Opening hours
-  await prisma.openingHour.deleteMany();
-  await prisma.openingHour.createMany({ data: CLINIC_OPENING_HOURS.map(({ dayOfWeek, startMinute, endMinute }) => ({ dayOfWeek, startMinute, endMinute })) });
+  // Opening hours: defaults only on first run, so re-seeding never overwrites the clinic's own hours.
+  if (!(await prisma.openingHour.count())) await prisma.openingHour.createMany({ data: CLINIC_OPENING_HOURS.map(({ dayOfWeek, startMinute, endMinute }) => ({ dayOfWeek, startMinute, endMinute })) });
 
-  // Doctors — each has a staff account that must set a password + enrol MFA on first login
-  for (const d of CATALOG_DOCTORS) {
+  // Placeholder doctors are for demos only. In a real clinic, add doctors from
+  // Staff → Invite (role Doctor), which creates their profile and schedule.
+  const demoDoctors = process.argv.includes('--demo-doctors');
+  for (const d of demoDoctors ? CATALOG_DOCTORS : []) {
     const user = await prisma.user.upsert({
       where: { email: d.email },
       create: {
@@ -123,26 +123,8 @@ async function main() {
     if (!existing) await prisma.holiday.create({ data: { date: new Date(`${h.date}T00:00:00Z`), name: h.name } });
   }
 
-  // First administrator
-  const email = process.env.SEED_ADMIN_EMAIL ?? 'admin@aesthetiq.example';
-  const exists = await prisma.user.findUnique({ where: { email } });
-  if (!exists) {
-    const password = process.env.SEED_ADMIN_PASSWORD ?? `Aq-${randomBytes(9).toString('base64url')}9`;
-    await prisma.user.create({
-      data: {
-        email,
-        firstName: 'Clinic',
-        lastName: 'Administrator',
-        role: 'SUPER_ADMIN',
-        passwordHash: await argon2.hash(password, ARGON),
-        staffProfile: { create: { designation: 'Practice Owner' } },
-      },
-    });
-    console.log(`\nSuper admin created: ${email}`);
-    if (!process.env.SEED_ADMIN_PASSWORD) console.log(`Temporary password (shown once): ${password}`);
-    console.log('You will be asked to enrol two-factor authentication at first sign-in.\n');
-  }
-  console.log(`Seeded ${CATALOG_SERVICES.length} services, ${CATALOG_DOCTORS.length} doctors, ${CONSENTS.length} consent templates.`);
+  console.log(`Seeded ${CATALOG_SERVICES.length} services, ${demoDoctors ? CATALOG_DOCTORS.length : 0} doctors, ${CONSENTS.length} consent templates, opening hours and holidays.`);
+  console.log('Next: create the first administrator with  npm run admin:create');
 }
 
 main()

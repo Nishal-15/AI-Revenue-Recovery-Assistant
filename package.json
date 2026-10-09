@@ -12,7 +12,7 @@
   },
   "scripts": {
     "build:shared": "npm run build -w @aesthetiq/shared",
-    "build": "npm run build:shared && npm run build -w @aesthetiq/api && npm run build -w @aesthetiq/web",
+    "build": "npm run build:shared && npm run build -w @aesthetiq/api && npm run build -w @aesthetiq/web && npm run build -w @aesthetiq/site",
     "dev:api": "npm run build:shared && npm run start:dev -w @aesthetiq/api",
     "dev:worker": "npm run start:worker:dev -w @aesthetiq/api",
     "dev:web": "npm run build:shared && npm run dev -w @aesthetiq/web",
@@ -23,7 +23,12 @@
     "db:generate": "npm run prisma:generate -w @aesthetiq/api",
     "db:migrate": "npm run prisma:migrate -w @aesthetiq/api",
     "db:seed": "npm run prisma:seed -w @aesthetiq/api",
-    "format": "prettier --write \"**/*.{ts,tsx,js,json,md,css,yml}\""
+    "format": "prettier --write \"**/*.{ts,tsx,js,json,md,css,yml}\"",
+    "admin:create": "npm run admin:create -w @aesthetiq/api",
+    "db:status": "npm run prisma:migrate:status -w @aesthetiq/api",
+    "dev:site": "npm run build:shared && npm run dev -w @aesthetiq/site",
+    "dev:site:demo": "npm run build:shared && npm run dev:demo -w @aesthetiq/site",
+    "verify:e2e": "npm run verify:e2e -w @aesthetiq/api"
   },
   "devDependencies": {
     "prettier": "^3.3.3",

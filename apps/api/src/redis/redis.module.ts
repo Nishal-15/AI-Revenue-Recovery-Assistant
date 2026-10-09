@@ -1,7 +1,7 @@
-import { Global, Inject, Injectable, Module, OnModuleDestroy } from '@nestjs/common';
+import { Global, Inject, Injectable, Logger, Module, OnModuleDestroy } from '@nestjs/common';
 import Redis from 'ioredis';
 import { randomUUID } from 'node:crypto';
-import { env } from '../config/env';
+import { env, redisEnabled } from '../config/env';
 
 export const REDIS = Symbol('REDIS');
 
@@ -49,7 +49,16 @@ class RedisLifecycle implements OnModuleDestroy {
   providers: [
     {
       provide: REDIS,
-      useFactory: () => new Redis(env().REDIS_URL, { maxRetriesPerRequest: null, lazyConnect: false }),
+      useFactory: (): Redis => {
+        if (redisEnabled()) return new Redis(env().REDIS_URL!, { maxRetriesPerRequest: null, lazyConnect: false });
+        new Logger('Redis').warn(
+          'REDIS_URL is not set — using an in-memory Redis. Fine for local development on one process; ' +
+            'rate limits, slot holds and locks are not shared and the delayed-job queue is disabled.',
+        );
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const RedisMock = require('ioredis-mock') as typeof Redis;
+        return new RedisMock();
+      },
     },
     LockService,
     RedisLifecycle,

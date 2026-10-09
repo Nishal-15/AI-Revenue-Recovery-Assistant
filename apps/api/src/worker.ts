@@ -9,6 +9,7 @@ import { bullConnection } from './config/redis-connection';
 import { JobsService } from './jobs/jobs.service';
 import { AuditService } from './modules/audit/audit.service';
 import { NOTIFICATIONS_QUEUE } from './modules/notifications/notifications.constants';
+import { NotificationSender } from './modules/notifications/notification-sender';
 import { NotificationsProcessor } from './modules/notifications/notifications.processor';
 import { NotificationsService } from './modules/notifications/notifications.service';
 import { ChannelRouter, EmailProvider, SmsProvider, WhatsAppProvider } from './modules/notifications/providers';
@@ -30,6 +31,7 @@ import { RedisModule } from './redis/redis.module';
   providers: [
     NotificationsService,
     NotificationsProcessor,
+    NotificationSender,
     ChannelRouter,
     WhatsAppProvider,
     SmsProvider,
@@ -41,7 +43,10 @@ import { RedisModule } from './redis/redis.module';
 class WorkerModule {}
 
 async function bootstrap() {
-  env();
+  if (!env().REDIS_URL) {
+    new Logger('Worker').error('REDIS_URL is not set. The worker needs Redis; without it the API process sends notifications and runs scheduled jobs itself.');
+    process.exit(1);
+  }
   const app = await NestFactory.createApplicationContext(WorkerModule);
   app.enableShutdownHooks();
   new Logger('Worker').log('Notification worker and scheduler running');

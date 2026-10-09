@@ -2,7 +2,7 @@
 
 import { can, localDateISO } from '@aesthetiq/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CalendarClock, Check, LogIn, Play, UserX, X } from 'lucide-react';
+import { AlertTriangle, Ban, CalendarClock, Check, LogIn, Play, UserX, X } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/primitives';
@@ -41,6 +41,7 @@ export function AppointmentActions({ a, compact }: { a: AppointmentDTO; compact?
   const [error, setError] = useState<string>();
   const [rejecting, setRejecting] = useState(false);
   const [rescheduling, setRescheduling] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const isToday = localDateISO(new Date(a.startsAt), CLINIC_TZ) === localDateISO(new Date(), CLINIC_TZ);
   const past = new Date(a.startsAt) < new Date();
 
@@ -52,6 +53,7 @@ export function AppointmentActions({ a, compact }: { a: AppointmentDTO; compact?
       await Promise.all(['appointments', 'insights', 'waiting-room', 'analytics', 'timeline'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
       setRejecting(false);
       setRescheduling(false);
+      setCancelling(false);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Action failed');
     } finally {
@@ -76,6 +78,11 @@ export function AppointmentActions({ a, compact }: { a: AppointmentDTO; compact?
         {['PENDING', 'CONFIRMED'].includes(a.status) && can(role, 'appointment:reschedule') && (
           <Button size={size} variant="outline" onClick={() => setRescheduling(true)}>
             <CalendarClock /> Reschedule
+          </Button>
+        )}
+        {['PENDING', 'CONFIRMED'].includes(a.status) && !past && can(role, 'appointment:cancel') && (
+          <Button size={size} variant="ghost" onClick={() => setCancelling(true)}>
+            <Ban /> Cancel
           </Button>
         )}
         {a.status === 'CONFIRMED' && isToday && can(role, 'appointment:check-in') && (
@@ -125,6 +132,32 @@ export function AppointmentActions({ a, compact }: { a: AppointmentDTO; compact?
               </Button>
               <Button type="submit" variant="danger" loading={busy === 'reject'}>
                 Decline request
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={cancelling} onOpenChange={setCancelling}>
+        <DialogContent title="Cancel this appointment" description={`${a.service.name} · ${fmtDateTime(a.startsAt)}. The slot is released and the patient is notified (if a messaging provider is configured).`}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const reason = String(new FormData(e.currentTarget).get('cancel-reason') ?? '').trim();
+              void act('cancel', reason ? { reason } : {});
+            }}
+            className="space-y-4"
+          >
+            <label htmlFor={`cancel-reason-${a.id}`} className="text-sm font-medium text-ink-700">
+              Reason (optional)
+            </label>
+            <Textarea id={`cancel-reason-${a.id}`} name="cancel-reason" maxLength={500} placeholder="e.g. Patient called to cancel" />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setCancelling(false)}>
+                Keep appointment
+              </Button>
+              <Button type="submit" variant="danger" loading={busy === 'cancel'}>
+                Cancel appointment
               </Button>
             </div>
           </form>

@@ -74,7 +74,7 @@ export class NotificationsListener {
   @OnEvent(Events.AppointmentRejected, { async: true })
   onRejected(p: AppointmentEventPayload) {
     return this.safe('rejected', () =>
-      this.notifications.notifyAppointment('appointment_rejected', p.appointmentId, { reason: p.reason ?? '', link: `${env().APP_URL}/book` }, `rejected:${p.appointmentId}`),
+      this.notifications.notifyAppointment('appointment_rejected', p.appointmentId, { reason: p.reason ?? '', link: `${env().WEBSITE_URL}/book` }, `rejected:${p.appointmentId}`),
     );
   }
 
@@ -168,7 +168,7 @@ export class NotificationsListener {
       const a = await this.prisma.appointment.findUnique({ where: { id: p.appointmentId } });
       if (!a) return;
       await this.notifications.cancelReminders(a);
-      await this.notifications.notifyAppointment('appointment_cancelled', a.id, { reason: p.reason ?? '', link: `${env().APP_URL}/book` }, `cancelled:${a.id}`);
+      await this.notifications.notifyAppointment('appointment_cancelled', a.id, { reason: p.reason ?? '', link: `${env().WEBSITE_URL}/book` }, `cancelled:${a.id}`);
     });
   }
 }

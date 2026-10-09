@@ -45,6 +45,11 @@ export const whatsappLink = (text = 'Hello äesthetiq, I would like to know more
 
 export const mapsQuery = encodeURIComponent(`${site.address.street}, ${site.address.locality}, ${site.address.city} ${site.address.postalCode}`);
 
+/** The public marketing website (separate app, apps/site). Legal pages live there. */
+export const websiteUrl = (process.env.NEXT_PUBLIC_WEBSITE_URL ?? 'http://localhost:3001').replace(/\/$/, '');
+/** The Dental OS portal (apps/web). */
+export const portalUrl = (process.env.NEXT_PUBLIC_PORTAL_URL ?? 'http://localhost:3000').replace(/\/$/, '');
+
 export const isDemo = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
 
 export const nav = [

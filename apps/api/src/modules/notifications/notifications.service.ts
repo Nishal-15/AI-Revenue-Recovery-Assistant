@@ -1,6 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { REMINDER_OFFSETS_HOURS, type NotificationChannel } from '@aesthetiq/shared';
+import { NotificationSender } from './notification-sender';
 import { Prisma } from '@prisma/client';
 import type { Queue } from 'bullmq';
 import type Redis from 'ioredis';
@@ -75,9 +76,27 @@ export class NotificationsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    @InjectQueue(NOTIFICATIONS_QUEUE) private readonly queue: Queue,
     @Inject(REDIS) private readonly redis: Redis,
+    private readonly sender: NotificationSender,
+    /** Absent when REDIS_URL is not configured → messages are delivered directly, once. */
+    @Optional() @InjectQueue(NOTIFICATIONS_QUEUE) private readonly queue?: Queue,
   ) {}
+
+  get queueEnabled(): boolean {
+    return !!this.queue;
+  }
+
+  private enqueueOrSend(notificationId: string) {
+    if (this.queue) {
+      return this.queue.add(
+        JOB_SEND,
+        { notificationId },
+        { jobId: `send-${notificationId}`, attempts: 6, backoff: { type: 'exponential', delay: 30_000 }, removeOnComplete: 1000, removeOnFail: 5000 },
+      );
+    }
+    // Direct mode: deliver in the background; the outcome is recorded on the Notification row.
+    void this.sender.deliver(notificationId, true).catch((err) => this.logger.warn(`Notification ${notificationId} failed: ${String(err)}`));
+  }
 
   async dispatch(input: DispatchInput): Promise<number> {
     const def = TEMPLATES[input.template];
@@ -104,17 +123,7 @@ export class NotificationsService {
             dedupeKey: input.dedupeKey ? `${input.dedupeKey}:${channel}` : undefined,
           },
         });
-        await this.queue.add(
-          JOB_SEND,
-          { notificationId: n.id },
-          {
-            jobId: `send-${n.id}`,
-            attempts: 6,
-            backoff: { type: 'exponential', delay: 30_000 },
-            removeOnComplete: 1000,
-            removeOnFail: 5000,
-          },
-        );
+        await this.enqueueOrSend(n.id);
         queued++;
       } catch (err) {
         if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') continue; // already sent
@@ -144,6 +153,7 @@ export class NotificationsService {
 
   /** Delayed jobs at T-48h, T-24h, T-2h. The start time is part of the job id so reschedules never fire stale reminders. */
   async scheduleReminders(appointment: { id: string; startsAt: Date }) {
+    if (!this.queue) return; // direct mode: ReminderSweeper sends reminders from the database
     const now = Date.now();
     for (const hours of REMINDER_OFFSETS_HOURS) {
       const fireAt = appointment.startsAt.getTime() - hours * 3_600_000;
@@ -165,6 +175,7 @@ export class NotificationsService {
   }
 
   async cancelReminders(appointment: { id: string; startsAt: Date }) {
+    if (!this.queue) return; // sweeper re-checks status and start time before sending
     for (const hours of REMINDER_OFFSETS_HOURS) {
       try {
         await this.queue.remove(this.reminderJobId(appointment.id, hours, appointment.startsAt));
@@ -185,7 +196,31 @@ export class NotificationsService {
 
   async retry(notificationId: string) {
     await this.prisma.notification.update({ where: { id: notificationId }, data: { status: 'QUEUED', error: null } });
-    await this.queue.add(JOB_SEND, { notificationId }, { attempts: 3, backoff: { type: 'exponential', delay: 30_000 } });
+    await this.enqueueOrSend(notificationId);
     return { ok: true };
+  }
+
+  /**
+   * Sends one appointment reminder if it is still relevant: the appointment must
+   * still be CONFIRMED at the same start time. Idempotent via dedupeKey.
+   * Returns false when the reminder is stale.
+   */
+  async sendReminder(appointmentId: string, offsetHours: number, startsAtIso: string): Promise<boolean> {
+    const a = await this.loadAppointment(appointmentId);
+    if (!a || a.status !== 'CONFIRMED' || a.startsAt.toISOString() !== startsAtIso) return false;
+    const hoursLeft = (a.startsAt.getTime() - Date.now()) / 3_600_000;
+    const relative = hoursLeft >= 30 ? 'in 2 days' : hoursLeft >= 6 ? 'tomorrow' : 'in a couple of hours';
+    const channels: NotificationChannel[] = offsetHours >= 48 ? ['WHATSAPP', 'SMS', 'EMAIL'] : ['WHATSAPP', 'SMS'];
+    await this.dispatch({
+      template: 'appointment_reminder',
+      data: appointmentTemplateData(a, { relative, phone: env().CLINIC_PHONE }),
+      recipients: { email: a.patient.email, phone: a.patient.phone },
+      optIns: { whatsapp: a.patient.whatsappOptIn, sms: a.patient.smsOptIn, email: a.patient.emailOptIn },
+      channels,
+      patientId: a.patientId,
+      appointmentId: a.id,
+      dedupeKey: `reminder:${a.id}:${offsetHours}h:${a.startsAt.getTime()}`,
+    });
+    return true;
   }
 }

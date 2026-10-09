@@ -38,7 +38,7 @@ function ResetForm() {
         <h1 className="text-5xl text-ink-900">Password set</h1>
         <p className="mt-3 text-ink-500">{welcome ? 'Sign in to set up two-factor authentication and start using the workspace.' : 'You can now sign in with your new password. Other sessions have been signed out.'}</p>
         <Button asChild className="mt-8" variant="ink">
-          <Link href="/login">Sign in</Link>
+          <Link href="/">Sign in</Link>
         </Button>
       </div>
     );

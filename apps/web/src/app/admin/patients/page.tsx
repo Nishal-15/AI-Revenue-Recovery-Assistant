@@ -8,7 +8,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { PageTitle } from '@/components/admin/shell';
 import { Button } from '@/components/ui/button';
-import { Card, EmptyState, Field, Input, Skeleton } from '@/components/ui/primitives';
+import { Card, EmptyState, Field, Input, Select, Skeleton } from '@/components/ui/primitives';
 import { Dialog, DialogContent } from '@/components/ui/radix';
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/hooks';
@@ -24,7 +24,16 @@ function PatientsInner() {
   const [term, setTerm] = useState(params.get('q') ?? '');
   const [creating, setCreating] = useState(false);
   const search = useApiQuery<PatientSummary[]>(['patients', 'search', term], term.length >= 2 ? `/patients/search?q=${encodeURIComponent(term)}` : null);
-  const list = useApiQuery<Paged<PatientSummary>>(['patients', 'list'], term.length >= 2 ? null : '/patients?pageSize=30');
+  const [filters, setFilters] = useState({ gender: '', city: '', registeredFrom: '', registeredTo: '', hasUpcoming: '' });
+  const [page, setPage] = useState(1);
+  const qs = new URLSearchParams({ page: String(page), pageSize: '30' });
+  for (const [k, v] of Object.entries(filters)) if (v.trim()) qs.set(k, v.trim());
+  const list = useApiQuery<Paged<PatientSummary>>(['patients', 'list', qs.toString()], term.length >= 2 ? null : `/patients?${qs}`);
+  const setFilter = (k: keyof typeof filters, v: string) => {
+    setFilters((f) => ({ ...f, [k]: v }));
+    setPage(1);
+  };
+  const pages = list.data ? Math.max(1, Math.ceil(list.data.total / 30)) : 1;
   const rows = term.length >= 2 ? search.data : list.data?.items;
   const loading = term.length >= 2 ? search.isLoading : list.isLoading;
 
@@ -58,6 +67,41 @@ function PatientsInner() {
           Search
         </Button>
       </form>
+      {term.length < 2 && (
+        <div className="mb-4 flex flex-wrap items-end gap-3 text-sm" aria-label="Filters">
+          <label className="grid gap-1 text-xs text-ink-500">
+            Gender
+            <Select value={filters.gender} onChange={(e) => setFilter('gender', e.target.value)} className="h-9 w-36 text-sm">
+              <option value="">Any</option>
+              <option value="FEMALE">Female</option>
+              <option value="MALE">Male</option>
+              <option value="OTHER">Other</option>
+              <option value="UNDISCLOSED">Undisclosed</option>
+            </Select>
+          </label>
+          <label className="grid gap-1 text-xs text-ink-500">
+            City
+            <Input value={filters.city} onChange={(e) => setFilter('city', e.target.value)} className="h-9 w-36 text-sm" />
+          </label>
+          <label className="grid gap-1 text-xs text-ink-500">
+            Registered from
+            <Input type="date" value={filters.registeredFrom} onChange={(e) => setFilter('registeredFrom', e.target.value)} className="h-9 text-sm" />
+          </label>
+          <label className="grid gap-1 text-xs text-ink-500">
+            to
+            <Input type="date" value={filters.registeredTo} onChange={(e) => setFilter('registeredTo', e.target.value)} className="h-9 text-sm" />
+          </label>
+          <label className="grid gap-1 text-xs text-ink-500">
+            Upcoming visit
+            <Select value={filters.hasUpcoming} onChange={(e) => setFilter('hasUpcoming', e.target.value)} className="h-9 w-32 text-sm">
+              <option value="">Any</option>
+              <option value="true">Booked</option>
+              <option value="false">None</option>
+            </Select>
+          </label>
+          {list.data && <p className="ml-auto text-xs text-ink-400">{list.data.total.toLocaleString('en-IN')} patients</p>}
+        </div>
+      )}
       <Card className="overflow-x-auto">
         <table className="w-full min-w-[40rem] text-sm">
           <thead className="bg-porcelain-50 text-left text-xs text-ink-400">
@@ -98,6 +142,19 @@ function PatientsInner() {
           </div>
         )}
       </Card>
+      {term.length < 2 && pages > 1 && (
+        <div className="mt-4 flex items-center justify-end gap-2 text-sm">
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((x) => x - 1)}>
+            Previous
+          </Button>
+          <span className="text-ink-500">
+            Page {page} of {pages}
+          </span>
+          <Button size="sm" variant="outline" disabled={page >= pages} onClick={() => setPage((x) => x + 1)}>
+            Next
+          </Button>
+        </div>
+      )}
       {creating && <RegisterDialog onClose={() => setCreating(false)} />}
     </>
   );

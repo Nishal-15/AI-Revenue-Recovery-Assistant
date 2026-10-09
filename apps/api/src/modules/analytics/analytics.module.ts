@@ -32,7 +32,8 @@ export class AnalyticsController {
       if (cached) return JSON.parse(cached);
     }
     const data = await this.analytics.dashboard(from, to);
-    await this.redis.set(key, JSON.stringify(data), 'EX', 300);
+    // Short TTL: the dashboard also carries live counters (today, pending, outstanding).
+    await this.redis.set(key, JSON.stringify(data), 'EX', 60);
     return data;
   }
 }

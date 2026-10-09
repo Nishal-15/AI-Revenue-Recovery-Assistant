@@ -23,6 +23,11 @@ import { RecordsService } from './records.service';
 const pageQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  gender: z.enum(['FEMALE', 'MALE', 'OTHER', 'UNDISCLOSED']).optional(),
+  city: z.string().trim().max(80).optional(),
+  registeredFrom: z.iso.date().optional(),
+  registeredTo: z.iso.date().optional(),
+  hasUpcoming: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
 });
 
 @ApiTags('patients')
@@ -37,7 +42,7 @@ export class PatientsController {
   @Get()
   @RequirePermissions('patient:search')
   list(@Query(new ZodPipe(pageQuery)) q: z.infer<typeof pageQuery>) {
-    return this.patients.list(q.page, q.pageSize);
+    return this.patients.list(q);
   }
 
   @Get('search')

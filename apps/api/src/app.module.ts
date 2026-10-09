@@ -2,11 +2,14 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 import type Redis from 'ioredis';
 import { JwtAuthGuard, PermissionsGuard } from './common/guards';
+import { redisEnabled } from './config/env';
 import { bullConnection } from './config/redis-connection';
+import { JobsService } from './jobs/jobs.service';
 import { AiModule } from './modules/ai/ai.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AppointmentsModule } from './modules/appointments/appointments.module';
@@ -34,13 +37,15 @@ import { REDIS, RedisModule } from './redis/redis.module';
     PrismaModule,
     RedisModule,
     EventEmitterModule.forRoot({ wildcard: false, maxListeners: 30 }),
-    BullModule.forRoot({ connection: bullConnection(), prefix: 'aq' }),
+    // Queue + shared rate-limit store only when Redis is configured. Without it (local
+    // development) the throttler keeps counters in memory and scheduled jobs run in-process.
+    ...(redisEnabled() ? [BullModule.forRoot({ connection: bullConnection(), prefix: 'aq' })] : [ScheduleModule.forRoot()]),
     ThrottlerModule.forRootAsync({
       inject: [REDIS],
       useFactory: (redis: Redis) => ({
         // Global default: 120 req/min per IP; sensitive routes override with @Throttle.
         throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
-        storage: new ThrottlerStorageRedisService(redis),
+        storage: redisEnabled() ? new ThrottlerStorageRedisService(redis) : undefined,
       }),
     }),
     // cross-cutting
@@ -69,6 +74,8 @@ import { REDIS, RedisModule } from './redis/redis.module';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: PermissionsGuard },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
+    // Without a separate worker (no Redis), retention / EMI / model jobs run in the API process.
+    ...(redisEnabled() ? [] : [JobsService]),
   ],
 })
 export class AppModule {}

@@ -1,24 +1,7 @@
 'use client';
 
-import { can, type Permission } from '@aesthetiq/shared';
-import {
-  Bell,
-  CalendarClock,
-  CalendarDays,
-  ClipboardList,
-  LayoutDashboard,
-  LogOut,
-  Megaphone,
-  Menu,
-  Receipt,
-  ScrollText,
-  Search,
-  ShieldCheck,
-  Sofa,
-  Users,
-  UserCog,
-  X,
-} from 'lucide-react';
+import { can, ROLE_LABELS, type Permission } from '@aesthetiq/shared';
+import { Bell, CalendarClock, CalendarDays, ClipboardList, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Receipt, ScrollText, Search, ShieldCheck, Sofa, UserCog, Users, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -38,6 +21,7 @@ const NAV: { href: string; label: string; Icon: typeof LayoutDashboard; perm?: P
   { href: '/admin/patients', label: 'Patients', Icon: Users, perm: 'patient:search' },
   { href: '/admin/billing', label: 'Billing', Icon: Receipt, perm: 'billing:read' },
   { href: '/admin/marketing', label: 'Marketing & leads', Icon: Megaphone, perm: 'marketing:ai' },
+  { href: '/admin/communications', label: 'Communications', Icon: MessageSquare, perm: 'notification:send' },
   { href: '/admin/staff', label: 'Staff', Icon: UserCog, perm: 'user:manage' },
   { href: '/admin/audit', label: 'Audit log', Icon: ScrollText, perm: 'audit:read' },
   { href: '/admin/security', label: 'Security', Icon: ShieldCheck },
@@ -150,7 +134,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
           <p className="text-sm font-medium">
             {user.firstName} {user.lastName}
           </p>
-          <p className="text-xs text-porcelain-200/60">{titleCase(user.role)}</p>
+          <p className="text-xs text-porcelain-200/60">{ROLE_LABELS[user.role]}</p>
           <button type="button" onClick={logout} className="mt-3 flex items-center gap-2 text-xs text-porcelain-200/70 hover:text-white">
             <LogOut className="size-3.5" /> Sign out
           </button>

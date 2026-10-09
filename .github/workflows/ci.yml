@@ -33,6 +33,8 @@ jobs:
       - run: npm run build -w @aesthetiq/api
       - run: npm run build -w @aesthetiq/web
         env: { NEXT_PUBLIC_SITE_URL: "https://aesthetiq.example" }
+      - run: npm run build -w @aesthetiq/site
+        env: { NEXT_PUBLIC_SITE_URL: "https://aesthetiq.example" }
 
   database:
     name: Migrations & seed against Postgres 16
@@ -97,12 +99,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "${{ env.NODE_VERSION }}", cache: npm }
       - run: npm ci && npm run build:shared
-      - run: npm run build -w @aesthetiq/web
-        env: { NEXT_PUBLIC_SITE_URL: "http://localhost:3000", NEXT_PUBLIC_DEMO_MODE: "true" }
-      - name: Run Lighthouse CI
+      - run: npm run build -w @aesthetiq/site
+        env: { NEXT_PUBLIC_SITE_URL: "http://localhost:3001", NEXT_PUBLIC_DEMO_MODE: "true" }
+      - name: Run Lighthouse CI (public website)
         run: |
-          npm start -w @aesthetiq/web &
-          npx -y wait-on http://localhost:3000 --timeout 60000
+          npm start -w @aesthetiq/site &
+          npx -y wait-on http://localhost:3001 --timeout 60000
           npx -y @lhci/cli@0.14.x autorun --config=lighthouserc.json
 
   security:
@@ -151,3 +153,5 @@ jobs:
         with: { context: ., file: apps/api/Dockerfile, push: false, cache-from: type=gha, cache-to: "type=gha,mode=max" }
       - uses: docker/build-push-action@v6
         with: { context: ., file: apps/web/Dockerfile, push: false, build-args: "NEXT_PUBLIC_SITE_URL=https://aesthetiq.example", cache-from: type=gha, cache-to: "type=gha,mode=max" }
+      - uses: docker/build-push-action@v6
+        with: { context: ., file: apps/site/Dockerfile, push: false, build-args: "NEXT_PUBLIC_SITE_URL=https://aesthetiq.example", cache-from: type=gha, cache-to: "type=gha,mode=max" }

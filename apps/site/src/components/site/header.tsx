@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { nav, site } from '@/lib/site-config';
+import { nav, portalUrl, site } from '@/lib/site-config';
 import { cn } from '@/lib/utils';
 import { Logo } from './brand';
 
@@ -63,12 +63,12 @@ export function SiteHeader() {
           >
             <Phone className="size-4" aria-hidden /> {site.phone}
           </a>
-          <Link
-            href="/login"
+          <a
+            href={`${portalUrl}/`}
             className={cn('hidden px-3 text-sm font-medium whitespace-nowrap sm:block', overDark ? 'text-porcelain-100/85 hover:text-white' : 'text-ink-600 hover:text-ink-900')}
           >
             Patient login
-          </Link>
+          </a>
           <Button asChild variant="gold" size="sm" className="hidden sm:inline-flex">
             <Link href="/book">
               <CalendarHeart aria-hidden /> Book a visit
@@ -107,7 +107,7 @@ export function SiteHeader() {
             <Link href="/book">Book a visit</Link>
           </Button>
           <Button asChild variant="outline-light" size="lg">
-            <Link href="/login">Patient login</Link>
+            <a href={`${portalUrl}/`}>Patient login</a>
           </Button>
         </div>
       </div>

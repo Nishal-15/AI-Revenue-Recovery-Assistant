@@ -13,12 +13,19 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(4000),
   APP_URL: z.url().default('http://localhost:3000'),
+  /** Public website (apps/site): used for "book again" links sent to patients. */
+  WEBSITE_URL: z.url().default('http://localhost:3001'),
   API_URL: z.url().default('http://localhost:4000'),
   CORS_ORIGINS: z.string().default('http://localhost:3000'),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
 
   DATABASE_URL: z.string().min(1),
-  REDIS_URL: z.string().default('redis://localhost:6379'),
+  /** Optional in development: empty → in-memory Redis (single process, no delayed job queue). Required in production. */
+  REDIS_URL: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim() : undefined)),
+  DIRECT_URL: z.string().optional(),
 
   JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be ≥ 32 chars'),
   JWT_ACCESS_TTL_SECONDS: z.coerce.number().default(900),
@@ -95,8 +102,16 @@ export function env(): Env {
     const issues = parsed.error.issues.map((i) => `  • ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`Invalid environment configuration:\n${issues}`);
   }
+  if (parsed.data.NODE_ENV === 'production' && !parsed.data.REDIS_URL) {
+    throw new Error(
+      'Invalid environment configuration:\n  • REDIS_URL: required in production (queues, rate limits and locks must be shared across instances)',
+    );
+  }
   cached = parsed.data;
   return cached;
 }
+
+/** True when a real Redis is configured; false → in-memory fallback for local development. */
+export const redisEnabled = () => !!env().REDIS_URL;
 
 export const isProd = () => env().NODE_ENV === 'production';

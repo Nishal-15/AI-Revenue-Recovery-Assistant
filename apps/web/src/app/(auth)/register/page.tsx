@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox, Field, Input, Select } from '@/components/ui/primitives';
 import { api, ApiError } from '@/lib/api/client';
 import type { SessionPayload } from '@/lib/api/types';
+import { websiteUrl } from '@/lib/site-config';
 import { useAuth } from '@/stores/auth-store';
 
 export default function RegisterPage() {
@@ -82,7 +83,7 @@ export default function RegisterPage() {
           <Input id="password" name="password" type="password" autoComplete="new-password" {...aria('password')} />
         </Field>
         <div className="space-y-3 sm:col-span-2">
-          <Checkbox id="privacy" name="privacy" label={<>I have read the <Link href="/privacy-policy" target="_blank" className="underline">privacy notice</Link> and consent to the processing of my health data for my care.</>} />
+          <Checkbox id="privacy" name="privacy" label={<>I have read the <a href={`${websiteUrl}/privacy-policy`} target="_blank" rel="noreferrer" className="underline">privacy notice</a> and consent to the processing of my health data for my care.</>} />
           {errors.acceptPrivacyPolicy && (
             <p role="alert" className="text-xs font-medium text-danger">
               {errors.acceptPrivacyPolicy}
@@ -99,7 +100,7 @@ export default function RegisterPage() {
           Create account
         </Button>
         <p className="text-sm text-ink-500 sm:col-span-2">
-          Already registered? <Link href="/login" className="font-semibold text-champagne-700">Sign in</Link>
+          Already registered? <Link href="/" className="font-semibold text-champagne-700">Sign in</Link>
         </p>
       </form>
     </div>

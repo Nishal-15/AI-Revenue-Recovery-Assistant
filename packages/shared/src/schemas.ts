@@ -57,6 +57,14 @@ export const createStaffSchema = z.object({
   firstName: z.string().trim().min(1).max(80),
   lastName: z.string().trim().min(1).max(80),
   role: z.enum(ROLES).exclude(['PATIENT']),
+  /** Required when role = DOCTOR: creates the clinical profile used for scheduling. */
+  doctor: z
+    .object({
+      specialization: z.string().trim().min(2).max(120),
+      registrationNumber: z.string().trim().min(2).max(40),
+      serviceIds: z.array(z.string()).max(50).default([]),
+    })
+    .optional(),
 });
 
 // ─────────────────────────── Booking ────────────────────────────

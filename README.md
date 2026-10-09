@@ -1,31 +1,52 @@
-# äesthetiq foundation — luxury dental website + Dental OS
+# äesthetiq foundation — Dental OS
 
-Monorepo: Next.js 15 site, patient portal and admin (`apps/web`), NestJS + Prisma + Postgres + Redis API and worker (`apps/api`), shared domain core (`packages/shared`), and infrastructure (`infra/`).
+Monorepo:
 
-## Try it in 1 minute (demo mode — no database needed)
+- `apps/web`: **Dental OS** portal (staff workspace and patient portal; sign-in at `/`)
+- `apps/api`: NestJS + Prisma + PostgreSQL API, and a BullMQ worker
+- `apps/site`: public marketing website (separate app)
+- `packages/shared`: domain core (RBAC, scheduling engine, GST, validation)
+- `infra/`: deployment
+
+## Run it (Windows, hosted PostgreSQL)
+
+Full step-by-step guide: **[docs/07-setup-windows.md](docs/07-setup-windows.md)**.
+
+```powershell
+npm install
+# put your Neon pooled + direct connection strings in .env (DATABASE_URL, DIRECT_URL)
+npm run db:migrate        # applies migrations (never resets data)
+npm run db:seed           # services, consent templates, opening hours
+npm run admin:create      # first Super Admin (interactive, hidden password)
+npm run dev:api           # http://localhost:4000/api/v1  · Swagger /api/docs · health /api/v1/health/ready
+npm run dev:web           # http://localhost:3000  (Dental OS sign-in)
+npm run dev:site          # http://localhost:3001  (public website, optional)
+```
+
+## Demo mode (no database)
 
 ```bash
-npm install
 npm run dev:demo
 ```
 
-Open http://localhost:3000, then use the one-click demo sign-ins on `/login` (Super Admin, Doctor, Receptionist, Finance, Patient). The demo runs the real scheduling engine in the browser. A booking made on `/book` appears in the admin approval queue.
-
-## Full stack locally
-
-```bash
-cp .env.example .env          # then replace the secrets (instructions are in the file)
-docker compose up -d          # Postgres, Redis, MinIO, ClamAV, Mailpit
-npm run db:migrate && npm run db:seed
-npm run dev:api               # :4000  (Swagger at /api/docs)
-npm run dev:worker            # notifications, reminders, scheduled jobs
-npm run dev:web               # :3000
-```
+This opens Dental OS at http://localhost:3000 with an in-browser mock API and one-click demo sign-ins. Demo data is fictional and nothing is persisted.
 
 ## Docs
 
-[01 schema](docs/01-database-schema.md) · [02 API](docs/02-api-architecture.md) · [03 folders](docs/03-folder-structure.md) · [04 design system](docs/04-design-system.md) · [05 auth](docs/05-authentication.md) · [06 booking](docs/06-booking-workflow.md). Deployment, CI/CD and security are defined in `infra/terraform`, `infra/nginx` and `.github/workflows`.
+- [01 schema](docs/01-database-schema.md)
+- [02 API](docs/02-api-architecture.md)
+- [03 folders](docs/03-folder-structure.md)
+- [04 design system](docs/04-design-system.md)
+- [05 auth](docs/05-authentication.md)
+- [06 booking](docs/06-booking-workflow.md)
+- [07 Windows setup](docs/07-setup-windows.md)
+- [08 WhatsApp](docs/08-whatsapp.md)
 
 ## Replace before launch
 
-Clinic address, phones and geo-coordinates (`apps/web/src/lib/site-config.ts`), doctors, registration numbers, prices and hours (`packages/shared/src/catalog.ts`), testimonials and gallery (flagged `illustrative`), holiday dates (`apps/api/prisma/seed.ts`), WhatsApp and DLT templates, and a legal review of the policy pages.
+- Clinic address, phones and geo-coordinates: `apps/site/src/lib/site-config.ts` and `apps/web/src/lib/site-config.ts`.
+- Prices and hours: `packages/shared/src/catalog.ts`.
+- Holiday dates: `apps/api/prisma/seed.ts`.
+- Illustrative testimonials and gallery on the website.
+- WhatsApp and DLT templates.
+- Get a legal review of the policy pages.
