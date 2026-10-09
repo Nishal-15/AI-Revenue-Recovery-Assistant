@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { Logo } from '@/components/site/brand';
+import { websiteUrl } from '@/lib/site-config';
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -24,9 +24,9 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       <div className="flex flex-col bg-porcelain-50 px-6 py-10 sm:px-12">
         <div className="flex items-center justify-between lg:justify-end">
           <Logo tone="dark" className="lg:hidden" />
-          <Link href="/" className="text-sm text-ink-500 hover:text-ink-900">
-            ← Back to site
-          </Link>
+          <a href={websiteUrl} className="text-sm text-ink-500 hover:text-ink-900">
+            ← Clinic website
+          </a>
         </div>
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-12">{children}</div>
       </div>
