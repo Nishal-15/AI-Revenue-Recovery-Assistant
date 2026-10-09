@@ -8,13 +8,13 @@ Monorepo:
 - `packages/shared`: domain core (RBAC, scheduling engine, GST, validation)
 - `infra/`: deployment
 
-## Run it (Windows, hosted PostgreSQL)
+## Run it (Windows, Supabase or Neon PostgreSQL)
 
 Full step-by-step guide: **[docs/07-setup-windows.md](docs/07-setup-windows.md)**.
 
 ```powershell
 npm install
-# put your Neon pooled + direct connection strings in .env (DATABASE_URL, DIRECT_URL)
+# put your Supabase (or Neon) pooled + direct connection strings in .env (DATABASE_URL, DIRECT_URL)
 npm run db:migrate        # applies migrations (never resets data)
 npm run db:seed           # services, consent templates, opening hours
 npm run admin:create      # first Super Admin (interactive, hidden password)

@@ -1,6 +1,6 @@
 # 07 · Running Dental OS on Windows (hosted PostgreSQL)
 
-This guide takes a Windows 10/11 machine from a fresh clone to a working Dental OS connected to a hosted PostgreSQL database (Neon is used as the example; Supabase works the same way). No Docker is required.
+This guide takes a Windows 10/11 machine from a fresh clone to a working Dental OS connected to a hosted PostgreSQL database: **Supabase** (§2A) or **Neon** (§2B). No Docker is required.
 
 | App | Folder | URL |
 |---|---|---|
@@ -13,11 +13,33 @@ This guide takes a Windows 10/11 machine from a fresh clone to a working Dental 
 
 - **Node.js 20 or newer** (22 LTS recommended): https://nodejs.org. Check with `node -v`.
 - **Git**.
-- A **Neon** account: https://neon.tech (free tier is fine for development).
+- A **Supabase** account (https://supabase.com) or a **Neon** account (https://neon.tech). The free tiers are fine for development.
 
 Redis is optional in development. Without `REDIS_URL` the API uses an in-memory fallback and an in-process scheduler for reminders; the API logs a warning saying so. Production requires Redis (the API refuses to start without it when `NODE_ENV=production`).
 
-## 2. Create the database (Neon)
+## 2A. Create the database (Supabase)
+
+Dental OS uses Supabase **only as a managed PostgreSQL database**. It does not use Supabase Auth, Storage or the auto-generated REST "Data API"; the NestJS backend owns authentication and access control.
+
+1. **New project.** Choose region **Mumbai (ap-south-1)** for an Indian clinic. Set a strong **Database password** and store it in a password manager; you need it below. (Lost it? *Project Settings → Database → Reset database password*.)
+2. Click **Connect** at the top of the project, then open the **ORMs** tab and pick **Prisma**. Supabase shows the two lines you need:
+   - `DATABASE_URL`: **Transaction pooler**, port **6543**, ends with `?pgbouncer=true`. Used at runtime.
+   - `DIRECT_URL`: **Session pooler**, same host, port **5432**. Used for migrations.
+
+   The username has the form `postgres.<project-ref>`. Replace `[YOUR-PASSWORD]` with your database password. If the password contains special characters, URL-encode them (`@` → `%40`, `#` → `%23`, `/` → `%2F`, `:` → `%3A`).
+3. Use the **pooler** hosts (`aws-0-<region>.pooler.supabase.com`) for both strings. The "Direct connection" host `db.<ref>.supabase.co` is **IPv6-only** and fails on most Windows/home networks unless you buy the IPv4 add-on.
+4. Append `&sslmode=require` to `DATABASE_URL` and `?sslmode=require` to `DIRECT_URL`.
+5. **Do not enable** `pg_trgm`, `citext` or `btree_gist` from the Supabase dashboard; the first migration installs them where the app expects them.
+6. **Data API lock-down.** Supabase exposes `public` tables to its `anon`/`authenticated` roles, whose keys are public by design. Migration `20261010000000_lock_down_public_schema` enables row-level security (no policies) on every table and revokes all privileges from those roles, so patient data can't be read through the Data API. You can also turn the Data API off entirely (*Project Settings → Data API*). Never put the Supabase `service_role` key or the database password in frontend code; Dental OS doesn't need either key at all.
+
+```dotenv
+DATABASE_URL=postgresql://postgres.<ref>:<password>@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?pgbouncer=true&sslmode=require
+DIRECT_URL=postgresql://postgres.<ref>:<password>@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require
+```
+
+For the end-to-end test (§8), use a separate Supabase project (e.g. *dentalos-staging*) or a Supabase *branch*. Don't run it against the production project.
+
+## 2B. Create the database (Neon)
 
 1. In Neon, create a **Project** (region close to the clinic, e.g. *AWS Asia Pacific (Singapore)* or *Mumbai*) and a database, e.g. `dentalos`.
 2. Open **Dashboard → Connect**. You need **two** connection strings for the same database:
@@ -29,7 +51,7 @@ Redis is optional in development. Without `REDIS_URL` the API uses an in-memory 
 
 The repository already contains `.env` (git-ignored) with freshly generated secrets. If it is missing, copy `.env.example` to `.env` and follow the comments inside it to generate secrets.
 
-Open `.env` in a text editor and fill in:
+Open `.env` in a text editor and fill in (Neon shown; for Supabase use the two lines from §2A):
 
 ```dotenv
 # Pooled (host contains -pooler)
@@ -63,7 +85,7 @@ Run these from the repository root (`aesthetiq-foundation`) in PowerShell or Win
 npm install
 npm run db:generate      # Prisma client
 npm run db:migrate       # prisma migrate deploy: applies pending migrations, never resets data
-npm run db:status        # should list 3 migrations, "Database schema is up to date"
+npm run db:status        # should list 4 migrations, "Database schema is up to date"
 npm run db:seed          # services catalogue, consent templates, default opening hours, holidays
 ```
 
@@ -98,7 +120,7 @@ npm run dev:site         # public website on http://localhost:3001
 npm run dev:worker       # background worker (only when REDIS_URL is set)
 ```
 
-Check the API: open http://localhost:4000/api/v1/health/ready. You should see `"status":"ok"`, the Postgres version, `"migrations":{"applied":3,"failed":0}` and the Redis mode. If the database is unreachable, the API log explains why (wrong password, host unreachable, SSL required, database missing) with the password masked.
+Check the API: open http://localhost:4000/api/v1/health/ready. You should see `"status":"ok"`, the Postgres version, `"migrations":{"applied":4,"failed":0}` and the Redis mode. If the database is unreachable, the API log explains why (wrong password, host unreachable, SSL required, database missing) with the password masked.
 
 ## 7. First sign-in
 
@@ -138,6 +160,10 @@ npm run verify:e2e
 | `P1000 Authentication failed` | Wrong user or password. Copy the string again from Neon → Connect. |
 | `P1011 / SSL` errors | Add `sslmode=require` to both URLs. |
 | `prepared statement "s0" already exists` | Add `pgbouncer=true` to the **pooled** `DATABASE_URL`. |
+| Supabase: `Tenant or user not found` | The username must be `postgres.<project-ref>` (with the dot) when using the pooler host. |
+| Supabase: `P1001` on `db.<ref>.supabase.co` | That host is IPv6-only. Use the Session pooler string (pooler host, port 5432) for `DIRECT_URL`. |
+| Supabase: migrations stall on port 6543 | `DIRECT_URL` must use port **5432** (session mode); transaction mode can't run migrations. |
+| Supabase project paused | Free projects pause after a week of inactivity. Restore it from the dashboard. |
 | Migrations hang or fail on the pooled URL | `DIRECT_URL` must be the direct (non-pooler) string. |
 | `A Super Admin already exists` | Sign in and invite staff from **Staff**. To recover a lost admin login, use the password reset link (email) or ask another Super Admin to reset MFA. |
 | Sign-in page keeps reloading | The API isn't running, or `CORS_ORIGINS`/`APP_URL` don't match the portal URL. |

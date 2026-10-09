@@ -100,7 +100,7 @@ async function main() {
   // ── 0. Health & database ─────────────────────────────────────────────────
   const health = await call('GET', '/health/ready');
   check('Health: database reachable', health.status === 200 && health.data?.database?.ok, `postgres ${health.data?.database?.postgres}, latency ${health.data?.database?.latencyMs}ms`);
-  check('Health: migrations applied, none failed', health.data?.database?.migrations?.applied >= 3 && health.data?.database?.migrations?.failed === 0, JSON.stringify(health.data?.database?.migrations));
+  check('Health: migrations applied, none failed', health.data?.database?.migrations?.applied >= 4 && health.data?.database?.migrations?.failed === 0, JSON.stringify(health.data?.database?.migrations));
 
   // ── 1. Authentication, MFA enforcement ───────────────────────────────────
   const bad = await call('POST', '/auth/login', { body: { email: ADMIN_EMAIL, password: 'definitely-wrong-password-1A' } });
@@ -296,6 +296,13 @@ async function main() {
       check('Database: exactly one patient holds the ID', total === 1, `${total}`);
       const c = await prisma.$queryRawUnsafe(`SELECT conname FROM pg_constraint WHERE conname = 'appointments_no_overlap' AND contype = 'x'`);
       check('Database: overlap exclusion constraint present', c.length === 1);
+      const rls = await prisma.$queryRawUnsafe(`SELECT count(*) FILTER (WHERE NOT rowsecurity)::int AS off FROM pg_tables WHERE schemaname = 'public'`);
+      check('Database: row-level security enabled on every table', rls[0].off === 0, `${rls[0].off} tables without RLS`);
+      const anon = await prisma.$queryRawUnsafe(`SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') AS present`);
+      if (anon[0].present) {
+        const priv = await prisma.$queryRawUnsafe(`SELECT has_table_privilege('anon', 'public.patients', 'SELECT') AS can_read`);
+        check('Database (Supabase): Data API role "anon" cannot read patients', priv[0].can_read === false);
+      }
     } finally {
       await prisma.$disconnect();
     }
