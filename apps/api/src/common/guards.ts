@@ -1,0 +1,86 @@
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { JwtService } from '@nestjs/jwt';
+import { canAll, mfaRequiredFor, type Permission } from '@aesthetiq/shared';
+import type { Request } from 'express';
+import { env } from '../config/env';
+import type { AccessTokenClaims, AuthUser } from './auth-user';
+import { ALLOW_MFA_PENDING, IS_PUBLIC, PERMISSIONS_KEY } from './decorators';
+
+/**
+ * Global authentication guard. Verifies the bearer access token (HS256, 15 min)
+ * and blocks staff who haven't satisfied MFA from everything except enrolment.
+ */
+@Injectable()
+export class JwtAuthGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly jwt: JwtService,
+  ) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const targets = [ctx.getHandler(), ctx.getClass()];
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets);
+    const req = ctx.switchToHttp().getRequest<Request & { user?: AuthUser }>();
+    const header = req.get('authorization');
+    const token = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
+
+    if (!token) {
+      if (isPublic) return true;
+      throw new UnauthorizedException('Authentication required');
+    }
+
+    let claims: AccessTokenClaims;
+    try {
+      claims = await this.jwt.verifyAsync<AccessTokenClaims>(token, {
+        secret: env().JWT_ACCESS_SECRET,
+        algorithms: ['HS256'],
+        issuer: 'aesthetiq-api',
+        audience: 'aesthetiq',
+      });
+    } catch {
+      if (isPublic) return true; // public routes ignore stale tokens
+      throw new UnauthorizedException('Session expired');
+    }
+
+    req.user = {
+      id: claims.sub,
+      role: claims.role,
+      patientId: claims.pid,
+      doctorId: claims.did,
+      sessionId: claims.sid,
+      mfaSatisfied: claims.mfa,
+    };
+
+    if (!isPublic && mfaRequiredFor(claims.role) && !claims.mfa) {
+      const allowPending = this.reflector.getAllAndOverride<boolean>(ALLOW_MFA_PENDING, targets);
+      if (!allowPending) throw new ForbiddenException({ code: 'MFA_ENROLLMENT_REQUIRED', message: 'Set up two-factor authentication to continue' });
+    }
+    return true;
+  }
+}
+
+@Injectable()
+export class PermissionsGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector) {}
+
+  canActivate(ctx: ExecutionContext): boolean {
+    const required = this.reflector.getAllAndOverride<Permission[]>(PERMISSIONS_KEY, [
+      ctx.getHandler(),
+      ctx.getClass(),
+    ]);
+    if (!required?.length) return true;
+    const user = ctx.switchToHttp().getRequest<Request & { user?: AuthUser }>().user;
+    if (!user) throw new UnauthorizedException();
+    if (!canAll(user.role, required)) {
+      throw new ForbiddenException('You do not have permission to perform this action');
+    }
+    return true;
+  }
+}

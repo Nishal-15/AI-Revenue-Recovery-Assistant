@@ -1,0 +1,200 @@
+/**
+ * Message templates for every channel.
+ *
+ * WhatsApp: business-initiated messages must use templates pre-approved in Meta
+ * Business Manager — `name` below must match the approved template and the
+ * params are positional {{1}}, {{2}} …
+ * SMS (India): every template must be DLT-registered; MSG91 flow ids are read
+ * from env MSG91_FLOW_<KEY>.
+ * Email: never contains clinical details — prescriptions/reports link to the
+ * authenticated patient portal instead of attaching PHI.
+ */
+import type { NotificationChannel } from '@aesthetiq/shared';
+
+export type TemplateData = Record<string, string>;
+
+export const TEMPLATE_KEYS = [
+  'appointment_requested',
+  'appointment_admin_alert',
+  'appointment_confirmed',
+  'appointment_rejected',
+  'appointment_rescheduled',
+  'appointment_cancelled',
+  'appointment_reminder',
+  'payment_receipt',
+  'invoice_issued',
+  'prescription_issued',
+  'report_shared',
+  'password_reset',
+  'security_mfa_enabled',
+] as const;
+export type TemplateKey = (typeof TEMPLATE_KEYS)[number];
+
+interface TemplateDef {
+  whatsapp?: { name: string; language: string; params: (d: TemplateData) => string[]; quickReply?: boolean };
+  sms?: { text: (d: TemplateData) => string };
+  email?: { subject: (d: TemplateData) => string; text: (d: TemplateData) => string };
+}
+
+/** Which channels each event uses (filtered later by the patient's opt-ins). */
+export const CHANNEL_MATRIX: Record<TemplateKey, NotificationChannel[]> = {
+  appointment_requested: ['WHATSAPP', 'EMAIL'],
+  appointment_admin_alert: ['EMAIL', 'IN_APP'],
+  appointment_confirmed: ['WHATSAPP', 'SMS', 'EMAIL'],
+  appointment_rejected: ['WHATSAPP', 'SMS', 'EMAIL'],
+  appointment_rescheduled: ['WHATSAPP', 'SMS', 'EMAIL'],
+  appointment_cancelled: ['WHATSAPP', 'SMS', 'EMAIL'],
+  appointment_reminder: ['WHATSAPP', 'SMS'],
+  payment_receipt: ['WHATSAPP', 'EMAIL'],
+  invoice_issued: ['EMAIL'],
+  prescription_issued: ['EMAIL'],
+  report_shared: ['EMAIL'],
+  password_reset: ['EMAIL'],
+  security_mfa_enabled: ['EMAIL'],
+};
+
+export const TEMPLATES: Record<TemplateKey, TemplateDef> = {
+  appointment_requested: {
+    whatsapp: {
+      name: 'appointment_requested_v1',
+      language: 'en',
+      params: (d) => [d.firstName, d.service, d.when, d.reference],
+    },
+    email: {
+      subject: (d) => `We've received your request · ${d.reference}`,
+      text: (d) =>
+        `Dear ${d.firstName},\n\nThank you for choosing äesthetiq foundation. We've received your request for ${d.service} with ${d.doctor} on ${d.when}.\n\nOur concierge team will confirm your appointment shortly. Reference: ${d.reference}.`,
+    },
+  },
+  appointment_admin_alert: {
+    email: {
+      subject: (d) => `New booking request · ${d.service} · ${d.when}`,
+      text: (d) =>
+        `A new appointment request needs approval.\n\nService: ${d.service}\nDoctor: ${d.doctor}\nWhen: ${d.when}\nSource: ${d.source}\nNo-show risk: ${d.risk}\n\nReview: ${d.link}`,
+    },
+  },
+  appointment_confirmed: {
+    whatsapp: {
+      name: 'appointment_confirmed_v1',
+      language: 'en',
+      params: (d) => [d.firstName, d.service, d.doctor, d.when, d.reference],
+    },
+    sms: {
+      text: (d) =>
+        `aesthetiq: Hi ${d.firstName}, your ${d.service} with ${d.doctor} is confirmed for ${d.when}. Ref ${d.reference}. Reschedule: ${d.link}`,
+    },
+    email: {
+      subject: (d) => `Confirmed · ${d.service} on ${d.when}`,
+      text: (d) =>
+        `Dear ${d.firstName},\n\nYour appointment is confirmed.\n\n${d.service} with ${d.doctor}\n${d.when}\n${d.location}\n\nReference: ${d.reference}\nManage your booking: ${d.link}\n\nPlease arrive 10 minutes early. We look forward to welcoming you.`,
+    },
+  },
+  appointment_rejected: {
+    whatsapp: {
+      name: 'appointment_unavailable_v1',
+      language: 'en',
+      params: (d) => [d.firstName, d.when, d.link],
+    },
+    sms: {
+      text: (d) =>
+        `aesthetiq: Hi ${d.firstName}, we're unable to confirm ${d.when}. Please choose another time: ${d.link}`,
+    },
+    email: {
+      subject: () => `About your appointment request`,
+      text: (d) =>
+        `Dear ${d.firstName},\n\nUnfortunately we can't confirm your requested time (${d.when}). ${d.reason ? `Note from our team: ${d.reason}\n\n` : ''}Please pick another time that suits you: ${d.link}`,
+    },
+  },
+  appointment_rescheduled: {
+    whatsapp: {
+      name: 'appointment_rescheduled_v1',
+      language: 'en',
+      params: (d) => [d.firstName, d.service, d.when, d.reference],
+    },
+    sms: { text: (d) => `aesthetiq: Your ${d.service} is now on ${d.when}. Ref ${d.reference}.` },
+    email: {
+      subject: (d) => `Rescheduled · ${d.service} on ${d.when}`,
+      text: (d) => `Dear ${d.firstName},\n\nYour appointment has moved to ${d.when} with ${d.doctor}. Reference: ${d.reference}.\n\nManage: ${d.link}`,
+    },
+  },
+  appointment_cancelled: {
+    whatsapp: { name: 'appointment_cancelled_v1', language: 'en', params: (d) => [d.firstName, d.when, d.link] },
+    sms: { text: (d) => `aesthetiq: Your appointment on ${d.when} has been cancelled. Book again: ${d.link}` },
+    email: {
+      subject: () => 'Your appointment has been cancelled',
+      text: (d) => `Dear ${d.firstName},\n\nYour appointment on ${d.when} has been cancelled. ${d.reason ?? ''}\n\nBook again any time: ${d.link}`,
+    },
+  },
+  appointment_reminder: {
+    whatsapp: {
+      name: 'appointment_reminder_v1',
+      language: 'en',
+      params: (d) => [d.firstName, d.service, d.when, d.doctor],
+      quickReply: true, // buttons: "Confirm" / "Reschedule"
+    },
+    sms: {
+      text: (d) =>
+        `aesthetiq reminder: ${d.service} with ${d.doctor} ${d.relative} (${d.when}). Reply C to confirm or call ${d.phone}.`,
+    },
+    email: {
+      subject: (d) => `Reminder · ${d.service} ${d.relative}`,
+      text: (d) => `Dear ${d.firstName},\n\nA gentle reminder of your ${d.service} with ${d.doctor} ${d.relative} — ${d.when}.\n\n${d.location}\n\nNeed to change it? ${d.link}`,
+    },
+  },
+  payment_receipt: {
+    whatsapp: { name: 'payment_receipt_v1', language: 'en', params: (d) => [d.firstName, d.amount, d.invoice, d.link] },
+    email: {
+      subject: (d) => `Payment received · ${d.amount}`,
+      text: (d) => `Dear ${d.firstName},\n\nThank you — we've received ${d.amount} towards invoice ${d.invoice}. Your receipt is available in your portal: ${d.link}`,
+    },
+  },
+  invoice_issued: {
+    email: {
+      subject: (d) => `Your invoice ${d.invoice}`,
+      text: (d) => `Dear ${d.firstName},\n\nYour invoice ${d.invoice} for ${d.amount} is ready. View, download or pay securely: ${d.link}`,
+    },
+  },
+  prescription_issued: {
+    email: {
+      subject: () => 'Your prescription is ready',
+      text: (d) => `Dear ${d.firstName},\n\n${d.doctor} has issued a prescription for you. For your privacy it is available only in your secure patient portal: ${d.link}`,
+    },
+  },
+  report_shared: {
+    email: {
+      subject: () => 'A new report is available',
+      text: (d) => `Dear ${d.firstName},\n\nA new ${d.kind} has been added to your records. View it securely in your patient portal: ${d.link}`,
+    },
+  },
+  password_reset: {
+    email: {
+      subject: () => 'Reset your äesthetiq password',
+      text: (d) => `Hello ${d.firstName},\n\nUse this link within 30 minutes to set a new password: ${d.link}\n\nIf you didn't request this, you can ignore this email — your password won't change.`,
+    },
+  },
+  security_mfa_enabled: {
+    email: {
+      subject: () => 'Two-factor authentication enabled',
+      text: (d) => `Hello ${d.firstName},\n\nTwo-factor authentication was enabled on your account at ${d.when} from ${d.ip}. If this wasn't you, contact the clinic administrator immediately.`,
+    },
+  },
+};
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+/** Minimal, inline-styled, dark-mode-safe email shell in the brand palette. */
+export function renderEmailHtml(subject: string, text: string): string {
+  const paragraphs = escapeHtml(text)
+    .split(/\n{2,}/)
+    .map((p) => `<p style="margin:0 0 16px;line-height:1.6">${p.replace(/\n/g, '<br>').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" style="color:#8a6a35">$1</a>')}</p>`)
+    .join('');
+  return `<!doctype html><html><body style="margin:0;background:#f6f3ee;font-family:Helvetica,Arial,sans-serif;color:#151a24">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden">
+<tr><td style="background:#0d1320;padding:28px 32px;color:#e9dcc3;font-family:Georgia,serif;font-size:22px;letter-spacing:.5px">äesthetiq <span style="color:#b8935a">foundation</span></td></tr>
+<tr><td style="padding:32px;font-size:15px"><h1 style="font-family:Georgia,serif;font-weight:normal;font-size:22px;margin:0 0 20px">${escapeHtml(subject)}</h1>${paragraphs}</td></tr>
+<tr><td style="padding:20px 32px;background:#faf8f4;font-size:12px;color:#6b7280">This message was sent by äesthetiq foundation. It may contain confidential information intended only for the recipient.</td></tr>
+</table></td></tr></table></body></html>`;
+}

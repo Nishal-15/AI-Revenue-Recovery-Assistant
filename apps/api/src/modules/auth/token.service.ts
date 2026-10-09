@@ -1,0 +1,131 @@
+import { HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import type { Role } from '@aesthetiq/shared';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { env } from '../../config/env';
+import type { AccessTokenClaims, RequestMeta } from '../../common/auth-user';
+import { PrismaService } from '../../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+export interface TokenSubject {
+  id: string;
+  role: Role;
+  patientId?: string | null;
+  doctorId?: string | null;
+}
+
+/**
+ * Access tokens: HS256 JWT, 15 minutes, held in memory by the browser.
+ * Refresh tokens: 384-bit opaque random, stored only as sha256, delivered in an
+ * HttpOnly+Secure+SameSite=Strict cookie scoped to /api/v1/auth. Every refresh
+ * rotates the token; presenting an already-rotated token revokes the whole
+ * family (stolen-token reuse detection).
+ */
+@Injectable()
+export class TokenService {
+  constructor(
+    private readonly jwt: JwtService,
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
+
+  signAccess(subject: TokenSubject, sessionId: string, mfa: boolean): string {
+    const claims: AccessTokenClaims = {
+      sub: subject.id,
+      role: subject.role,
+      pid: subject.patientId ?? undefined,
+      did: subject.doctorId ?? undefined,
+      sid: sessionId,
+      mfa,
+    };
+    return this.jwt.sign(claims, {
+      secret: env().JWT_ACCESS_SECRET,
+      expiresIn: env().JWT_ACCESS_TTL_SECONDS,
+      algorithm: 'HS256',
+      issuer: 'aesthetiq-api',
+      audience: 'aesthetiq',
+    });
+  }
+
+  signMfaChallenge(userId: string): string {
+    return this.jwt.sign(
+      { sub: userId, purpose: 'mfa' },
+      { secret: env().JWT_MFA_SECRET, expiresIn: 300, algorithm: 'HS256', issuer: 'aesthetiq-api' },
+    );
+  }
+
+  async verifyMfaChallenge(token: string): Promise<string> {
+    try {
+      const p = await this.jwt.verifyAsync<{ sub: string; purpose: string }>(token, {
+        secret: env().JWT_MFA_SECRET,
+        algorithms: ['HS256'],
+        issuer: 'aesthetiq-api',
+      });
+      if (p.purpose !== 'mfa') throw new Error();
+      return p.sub;
+    } catch {
+      throw new UnauthorizedException('Your sign-in attempt expired. Please sign in again.');
+    }
+  }
+
+  async createSession(userId: string, meta: RequestMeta, familyId: string = randomUUID()) {
+    const refreshToken = randomBytes(48).toString('base64url');
+    const session = await this.prisma.session.create({
+      data: {
+        userId,
+        familyId,
+        tokenHash: sha256(refreshToken),
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        expiresAt: new Date(Date.now() + env().REFRESH_TTL_DAYS * 86_400_000),
+      },
+    });
+    return { session, refreshToken };
+  }
+
+  async rotate(refreshToken: string, meta: RequestMeta) {
+    const existing = await this.prisma.session.findUnique({
+      where: { tokenHash: sha256(refreshToken) },
+      include: { user: { include: { patient: { select: { id: true } }, doctor: { select: { id: true } } } } },
+    });
+    if (!existing || existing.expiresAt < new Date()) throw new UnauthorizedException('Session expired');
+
+    if (existing.revokedAt) throw new UnauthorizedException('Session ended');
+
+    if (existing.rotatedAt) {
+      // Two tabs refreshing at once → benign race; tell the client to retry with the new cookie.
+      if (Date.now() - existing.rotatedAt.getTime() < 15_000) {
+        throw new HttpException({ code: 'REFRESH_RACE', message: 'Retry' }, HttpStatus.CONFLICT);
+      }
+      await this.revokeFamily(existing.familyId);
+      await this.audit.record({
+        actorId: existing.userId,
+        action: 'auth.refresh.reuse_detected',
+        entityType: 'Session',
+        entityId: existing.id,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      });
+      throw new UnauthorizedException('Session ended for your security. Please sign in again.');
+    }
+
+    const user = existing.user;
+    if (user.status !== 'ACTIVE') throw new UnauthorizedException('Account disabled');
+
+    await this.prisma.session.update({ where: { id: existing.id }, data: { rotatedAt: new Date() } });
+    const { session, refreshToken: next } = await this.createSession(user.id, meta, existing.familyId);
+    const subject: TokenSubject = { id: user.id, role: user.role, patientId: user.patient?.id, doctorId: user.doctor?.id };
+    const mfaOk = user.role === 'PATIENT' || user.mfaEnabled;
+    return { accessToken: this.signAccess(subject, session.familyId, mfaOk), refreshToken: next, user };
+  }
+
+  async revokeFamily(familyId: string) {
+    await this.prisma.session.updateMany({ where: { familyId, revokedAt: null }, data: { revokedAt: new Date() } });
+  }
+
+  async revokeAllForUser(userId: string) {
+    await this.prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+  }
+}

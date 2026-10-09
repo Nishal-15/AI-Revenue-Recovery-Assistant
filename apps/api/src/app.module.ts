@@ -1,0 +1,74 @@
+import { BullModule } from '@nestjs/bullmq';
+import { Module } from '@nestjs/common';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { EventEmitterModule } from '@nestjs/event-emitter';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
+import type Redis from 'ioredis';
+import { JwtAuthGuard, PermissionsGuard } from './common/guards';
+import { bullConnection } from './config/redis-connection';
+import { AiModule } from './modules/ai/ai.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { AppointmentsModule } from './modules/appointments/appointments.module';
+import { AuditInterceptor } from './modules/audit/audit.interceptor';
+import { AuditModule } from './modules/audit/audit.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { BillingModule } from './modules/billing/billing.module';
+import { CatalogModule } from './modules/catalog/catalog.controller';
+import { CmsModule } from './modules/cms/cms.module';
+import { DocumentsModule } from './modules/documents/pdf.service';
+import { FilesModule } from './modules/files/files.module';
+import { HealthModule } from './modules/health/health.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
+import { PatientsModule } from './modules/patients/patients.module';
+import { PortalModule } from './modules/portal/portal.module';
+import { SchedulingModule } from './modules/scheduling/scheduling.module';
+import { TreatmentModule } from './modules/treatment/treatment.module';
+import { UsersModule } from './modules/users/users.controller';
+import { PrismaModule } from './prisma/prisma.service';
+import { REDIS, RedisModule } from './redis/redis.module';
+
+@Module({
+  imports: [
+    // infrastructure
+    PrismaModule,
+    RedisModule,
+    EventEmitterModule.forRoot({ wildcard: false, maxListeners: 30 }),
+    BullModule.forRoot({ connection: bullConnection(), prefix: 'aq' }),
+    ThrottlerModule.forRootAsync({
+      inject: [REDIS],
+      useFactory: (redis: Redis) => ({
+        // Global default: 120 req/min per IP; sensitive routes override with @Throttle.
+        throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
+        storage: new ThrottlerStorageRedisService(redis),
+      }),
+    }),
+    // cross-cutting
+    AuditModule,
+    NotificationsModule,
+    DocumentsModule,
+    FilesModule,
+    AuthModule,
+    // domain
+    PatientsModule,
+    CatalogModule,
+    UsersModule,
+    SchedulingModule,
+    AppointmentsModule,
+    TreatmentModule,
+    BillingModule,
+    AnalyticsModule,
+    AiModule,
+    PortalModule,
+    CmsModule,
+    HealthModule,
+  ],
+  providers: [
+    // Order matters: rate-limit → authenticate → authorise.
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: PermissionsGuard },
+    { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
+  ],
+})
+export class AppModule {}

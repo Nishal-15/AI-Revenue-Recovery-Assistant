@@ -1,0 +1,186 @@
+import type { AppointmentStatus, Permission, Role } from '@aesthetiq/shared';
+
+export interface PublicUser {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  role: Role;
+  patientId?: string;
+  patientCode?: string;
+  doctorId?: string;
+  mfaEnabled: boolean;
+  mfaEnrollmentRequired: boolean;
+  permissions: Permission[];
+}
+
+export interface SessionPayload {
+  accessToken: string;
+  user: PublicUser;
+}
+
+export type LoginResult = SessionPayload | { mfaRequired: true; mfaToken: string };
+
+export interface ServiceDTO {
+  id: string;
+  slug: string;
+  name: string;
+  category: string;
+  shortDescription: string;
+  durationMinutes: number;
+  basePricePaise: number;
+  isBookableOnline: boolean;
+}
+
+export interface DoctorDTO {
+  id: string;
+  slug: string;
+  title: string;
+  displayName: string;
+  specialization: string;
+  photoUrl?: string | null;
+  colorHex?: string;
+  services?: { service: { id: string; slug: string; name: string } }[];
+}
+
+export interface SlotDTO {
+  doctorId: string;
+  date: string;
+  start: string;
+  end: string;
+  localTime: string;
+  score: number;
+  reasons: string[];
+}
+
+export interface AvailabilityDTO {
+  service: { id: string; name: string; durationMinutes: number };
+  doctors: DoctorDTO[];
+  slots: SlotDTO[];
+  recommended: SlotDTO[];
+  nearest: SlotDTO | null;
+  nearestAhead: SlotDTO[];
+  availabilityByDate: Record<string, number>;
+}
+
+export interface AppointmentDTO {
+  id: string;
+  reference: string;
+  status: AppointmentStatus;
+  startsAt: string;
+  endsAt: string;
+  source: string;
+  mode: 'IN_CLINIC' | 'VIRTUAL';
+  patientNotes?: string | null;
+  noShowRisk?: number | null;
+  noShowDrivers?: string[];
+  rejectionReason?: string | null;
+  videoRoomUrl?: string | null;
+  createdAt: string;
+  patient?: { id: string; patientCode: string; firstName: string; lastName: string; phone: string; email?: string | null };
+  doctor: { id?: string; displayName: string; title: string; colorHex?: string };
+  service: { id?: string; name: string; durationMinutes: number; category?: string };
+  waitingEntry?: { id: string; token: number; status: string } | null;
+}
+
+export interface Paged<T> {
+  items: T[];
+  total: number;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface InvoiceDTO {
+  id: string;
+  number: string | null;
+  status: 'DRAFT' | 'ISSUED' | 'PARTIALLY_PAID' | 'PAID' | 'VOID' | 'REFUNDED';
+  totalPaise: number;
+  amountPaidPaise: number;
+  amountRefundedPaise?: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  taxablePaise: number;
+  issuedAt: string | null;
+  dueDate: string | null;
+  createdAt: string;
+  patient?: { firstName: string; lastName: string; patientCode: string };
+  items?: { id: string; description: string; quantity: number; unitPricePaise: number; gstRate: number | string; totalPaise: number }[];
+  payments?: { id: string; amountPaise: number; method: string; paidAt: string; status: string }[];
+  emiPlan?: { months: number; installments: { id: string; sequence: number; dueDate: string; amountPaise: number; status: string }[] } | null;
+}
+
+export interface TreatmentPlanDTO {
+  id: string;
+  title: string;
+  status: string;
+  estimateTotalPaise: number;
+  notes?: string | null;
+  createdAt: string;
+  proposedAt?: string | null;
+  acceptedAt?: string | null;
+  doctor: { displayName: string; title: string };
+  items: { id: string; teeth: number[]; phase: number; quantity: number; unitPricePaise: number; discountPaise: number; status: string; service: { name: string } }[];
+}
+
+export interface PrescriptionDTO {
+  id: string;
+  issuedAt: string;
+  notes?: string | null;
+  fileId?: string | null;
+  doctor: { displayName: string; title: string };
+  items: { id: string; drug: string; strength?: string | null; dosage: string; frequency: string; durationDays: number; instructions?: string | null }[];
+}
+
+export interface FileDTO {
+  id: string;
+  kind: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  scanStatus: string;
+  description?: string | null;
+  teeth: number[];
+  createdAt: string;
+}
+
+export interface PatientSummary {
+  id: string;
+  patientCode: string;
+  firstName: string;
+  lastName: string;
+  phone: string;
+  email?: string | null;
+  dateOfBirth?: string | null;
+  createdAt?: string;
+}
+
+export interface AnalyticsDTO {
+  range: { from: string; to: string; timeZone: string };
+  kpis: {
+    appointments: number;
+    revenuePaise: number;
+    newPatients: number;
+    noShowRate: number;
+    pendingApprovals: number;
+    change: { appointments: number | null; revenue: number | null; newPatients: number | null; noShowRate: number };
+  };
+  daily: { date: string; total: number; completed: number; confirmed: number; pending: number; cancelled: number; noShow: number }[];
+  revenue: { month: string; collectedPaise: number; refundedPaise: number; netPaise: number }[];
+  funnel: { requested: number; confirmed: number; attended: number; confirmationRate: number; attendanceRate: number };
+  leads: { total: number; converted: number; conversionRate: number; bySource: { source: string; leads: number; converted: number; rate: number }[] };
+  utilization: { doctorId: string; name: string; color: string; availableMinutes: number; bookedMinutes: number; completed: number; utilization: number }[];
+  patientsMix: { new: number; returning: number; returningShare: number };
+  treatments: { serviceId: string; name: string; category: string; booked: number; completed: number; revenuePaise: number; planAcceptanceRate: number }[];
+  marketing: { campaignId: string; name: string; channel: string; spendPaise: number; leads: number; converted: number; revenuePaise: number; costPerLeadPaise: number | null; roi: number | null }[];
+}
+
+export interface InsightsDTO {
+  date: string;
+  modelVersion: string;
+  clinicUtilization: number;
+  expectedNoShows: number;
+  doctors: { doctor: { id: string; displayName: string; colorHex: string }; utilization: number; idleMinutes: number; gaps: { from: string; to: string; minutes: number }[] }[];
+  highRisk: { id: string; reference: string; patient: string; time: string; service: string; risk: number | null; drivers: string[]; action: string }[];
+  pendingApprovals: { id: string; reference: string; service: string; time: string }[];
+}

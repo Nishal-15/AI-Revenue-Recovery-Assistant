@@ -1,0 +1,146 @@
+import { assertTransition, canTransition, generateBookingReference } from './appointments';
+import { computeInvoice, emiSchedule } from './billing';
+import { financialYearLabel, formatInvoiceNumber, formatPatientCode, parsePatientCode } from './identifiers';
+import { can, mfaRequiredFor } from './rbac';
+import { predictNoShow, trainNoShowModel } from './scheduling/no-show';
+import { bookingRequestSchema, registerPatientSchema } from './schemas';
+
+describe('identifiers', () => {
+  it('formats and parses patient codes', () => {
+    expect(formatPatientCode(2026, 1)).toBe('AF-2026-000001');
+    expect(parsePatientCode('af-2026-000042')).toEqual({ year: 2026, sequence: 42 });
+    expect(parsePatientCode('AF-26-1')).toBeNull();
+    expect(() => formatPatientCode(2026, 1_000_000)).toThrow();
+  });
+
+  it('computes Indian financial years and invoice numbers', () => {
+    expect(financialYearLabel(new Date('2026-10-08T06:00:00Z'))).toBe('2627');
+    expect(financialYearLabel(new Date('2027-03-31T10:00:00Z'))).toBe('2627');
+    expect(financialYearLabel(new Date('2027-03-31T19:00:00Z'))).toBe('2728'); // already 1 Apr in IST
+    expect(formatInvoiceNumber('2627', 123)).toBe('AF/2627/000123');
+    expect(formatInvoiceNumber('2627', 123).length).toBeLessThanOrEqual(16);
+  });
+
+  it('generates unambiguous booking references', () => {
+    const ref = generateBookingReference();
+    expect(ref).toMatch(/^AQ-[A-HJ-NP-Z2-9]{6}$/);
+  });
+});
+
+describe('appointment state machine', () => {
+  it('allows the approval flow and blocks illegal jumps', () => {
+    expect(canTransition('PENDING', 'CONFIRMED')).toBe(true);
+    expect(canTransition('CONFIRMED', 'CHECKED_IN')).toBe(true);
+    expect(canTransition('COMPLETED', 'PENDING')).toBe(false);
+    expect(() => assertTransition('REJECTED', 'CONFIRMED')).toThrow();
+  });
+});
+
+describe('rbac', () => {
+  it('maps roles to permissions', () => {
+    expect(can('RECEPTIONIST', 'appointment:approve')).toBe(true);
+    expect(can('RECEPTIONIST', 'clinical-note:write')).toBe(false);
+    expect(can('DOCTOR', 'prescription:write')).toBe(true);
+    expect(can('FINANCE', 'refund:issue')).toBe(true);
+    expect(can('NURSE', 'billing:write')).toBe(false);
+    expect(can('PATIENT', 'patient:read')).toBe(false);
+    expect(can('SUPER_ADMIN', 'audit:read')).toBe(true);
+    expect(mfaRequiredFor('DOCTOR')).toBe(true);
+    expect(mfaRequiredFor('PATIENT')).toBe(false);
+  });
+});
+
+describe('GST invoice maths', () => {
+  const lines = [
+    { description: 'Root canal (molar)', quantity: 1, unitPricePaise: 850000, gstRate: 0 },
+    { description: 'In-office whitening', quantity: 1, unitPricePaise: 1800000, discountPaise: 100000, gstRate: 18 },
+  ];
+
+  it('splits CGST/SGST for intra-state supply', () => {
+    const t = computeInvoice(lines, { clinicStateCode: '27', placeOfSupplyStateCode: '27' });
+    expect(t.taxablePaise).toBe(850000 + 1700000);
+    expect(t.cgstPaise).toBe(153000);
+    expect(t.sgstPaise).toBe(153000);
+    expect(t.igstPaise).toBe(0);
+    expect(t.grandTotalPaise).toBe(2550000 + 306000);
+    expect(t.grandTotalPaise % 100).toBe(0);
+  });
+
+  it('uses IGST for inter-state supply', () => {
+    const t = computeInvoice(lines, { clinicStateCode: '27', placeOfSupplyStateCode: '29' });
+    expect(t.igstPaise).toBe(306000);
+    expect(t.cgstPaise + t.sgstPaise).toBe(0);
+    expect(t.interState).toBe(true);
+  });
+
+  it('builds EMI schedules that sum to the principal', () => {
+    const plan = emiSchedule(10000001, 6, new Date('2026-11-05T00:00:00Z'));
+    expect(plan).toHaveLength(6);
+    expect(plan.reduce((s, p) => s + p.amountPaise, 0)).toBe(10000001);
+    expect(plan[5].dueDate.toISOString().slice(0, 10)).toBe('2027-04-05');
+  });
+});
+
+describe('no-show model', () => {
+  const base = {
+    priorAppointments: 6,
+    priorNoShows: 0,
+    priorLateCancellations: 0,
+    leadTimeDays: 2,
+    isNewPatient: false,
+    hour: 11,
+    dayOfWeek: 3,
+    confirmedReminder: true,
+    depositPaid: false,
+    bookedOnline: false,
+  };
+
+  it('ranks a reliable patient below a habitual no-show', () => {
+    const low = predictNoShow(base);
+    const high = predictNoShow({ ...base, priorNoShows: 4, confirmedReminder: false, leadTimeDays: 40 });
+    expect(low.band).toBe('LOW');
+    expect(high.probability).toBeGreaterThan(low.probability);
+    expect(high.drivers[0]).toBe('History of missed appointments');
+  });
+
+  it('trains toward the observed signal', () => {
+    const samples = Array.from({ length: 400 }, (_, i) => {
+      const noShow = i % 4 === 0;
+      return {
+        noShow,
+        features: { ...base, priorNoShows: noShow ? 3 : 0, confirmedReminder: !noShow },
+      };
+    });
+    const model = trainNoShowModel(samples, { epochs: 300 });
+    const p1 = predictNoShow({ ...base, priorNoShows: 3, confirmedReminder: false }, model).probability;
+    const p0 = predictNoShow(base, model).probability;
+    expect(p1).toBeGreaterThan(0.5);
+    expect(p0).toBeLessThan(0.2);
+  });
+});
+
+describe('schemas', () => {
+  it('requires explicit consent on bookings', () => {
+    const r = bookingRequestSchema.safeParse({
+      serviceId: 'svc_12345678',
+      doctorId: 'doc_12345678',
+      start: '2026-10-12T04:30:00.000Z',
+      consentToContact: false,
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it('enforces strong patient passwords', () => {
+    const r = registerPatientSchema.safeParse({
+      firstName: 'Asha',
+      lastName: 'Rao',
+      email: 'asha@example.com',
+      phone: '+919800000000',
+      dateOfBirth: '1990-01-01',
+      gender: 'FEMALE',
+      password: 'weak',
+      acceptPrivacyPolicy: true,
+    });
+    expect(r.success).toBe(false);
+  });
+});

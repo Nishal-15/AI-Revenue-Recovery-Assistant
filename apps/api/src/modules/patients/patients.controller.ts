@@ -1,0 +1,186 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  allergySchema,
+  clinicalNoteSchema,
+  dentalChartEntrySchema,
+  dentalHistorySchema,
+  diagnosisSchema,
+  medicalHistorySchema,
+  medicationSchema,
+  patientCreateSchema,
+  patientSearchSchema,
+  patientUpdateSchema,
+  type PatientCreateInput,
+} from '@aesthetiq/shared';
+import { z } from 'zod';
+import type { AuthUser } from '../../common/auth-user';
+import { Audit, CurrentUser, RequirePermissions } from '../../common/decorators';
+import { ZodPipe } from '../../common/zod.pipe';
+import { PatientsService } from './patients.service';
+import { RecordsService } from './records.service';
+
+const pageQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+@ApiTags('patients')
+@ApiBearerAuth()
+@Controller('patients')
+export class PatientsController {
+  constructor(
+    private readonly patients: PatientsService,
+    private readonly records: RecordsService,
+  ) {}
+
+  @Get()
+  @RequirePermissions('patient:search')
+  list(@Query(new ZodPipe(pageQuery)) q: z.infer<typeof pageQuery>) {
+    return this.patients.list(q.page, q.pageSize);
+  }
+
+  @Get('search')
+  @RequirePermissions('patient:search')
+  @Audit({ action: 'patient.search', entityType: 'Patient' })
+  search(@Query(new ZodPipe(patientSearchSchema)) q: z.infer<typeof patientSearchSchema>) {
+    return this.patients.search(q.q, q.limit);
+  }
+
+  @Post()
+  @RequirePermissions('patient:create')
+  @Audit({ action: 'patient.create', entityType: 'Patient' })
+  create(@Body(new ZodPipe(patientCreateSchema)) body: PatientCreateInput, @CurrentUser() user: AuthUser) {
+    return this.patients.create(body, user.id);
+  }
+
+  @Get(':id')
+  @RequirePermissions('patient:read')
+  @Audit({ action: 'patient.read', entityType: 'Patient', idParam: 'id', patientParam: 'id' })
+  get(@Param('id') id: string) {
+    return this.patients.get(id);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('patient:update')
+  @Audit({ action: 'patient.update', entityType: 'Patient', idParam: 'id', patientParam: 'id' })
+  update(@Param('id') id: string, @Body(new ZodPipe(patientUpdateSchema)) body: Partial<PatientCreateInput>) {
+    return this.patients.update(id, body);
+  }
+
+  @Get(':id/timeline')
+  @RequirePermissions('record:read')
+  @Audit({ action: 'record.read', entityType: 'Patient', idParam: 'id', patientParam: 'id' })
+  timeline(@Param('id') id: string) {
+    return this.patients.timeline(id);
+  }
+
+  @Get(':id/export')
+  @RequirePermissions('record:read')
+  @Audit({ action: 'record.export', entityType: 'Patient', idParam: 'id', patientParam: 'id' })
+  export(@Param('id') id: string) {
+    return this.patients.exportRecords(id);
+  }
+
+  @Put(':id/medical-history')
+  @RequirePermissions('record:write')
+  @Audit({ action: 'record.medical_history.update', entityType: 'MedicalHistory', patientParam: 'id' })
+  medicalHistory(@Param('id') id: string, @Body(new ZodPipe(medicalHistorySchema)) body: z.infer<typeof medicalHistorySchema>, @CurrentUser() user: AuthUser) {
+    return this.records.upsertMedicalHistory(id, body, user);
+  }
+
+  @Put(':id/dental-history')
+  @RequirePermissions('record:write')
+  @Audit({ action: 'record.dental_history.update', entityType: 'DentalHistory', patientParam: 'id' })
+  dentalHistory(@Param('id') id: string, @Body(new ZodPipe(dentalHistorySchema)) body: z.infer<typeof dentalHistorySchema>, @CurrentUser() user: AuthUser) {
+    return this.records.upsertDentalHistory(id, body, user);
+  }
+
+  @Post(':id/allergies')
+  @RequirePermissions('record:write')
+  @Audit({ action: 'record.allergy.add', entityType: 'Allergy', patientParam: 'id' })
+  addAllergy(@Param('id') id: string, @Body(new ZodPipe(allergySchema)) body: z.infer<typeof allergySchema>) {
+    return this.records.addAllergy(id, body);
+  }
+
+  @Delete(':id/allergies/:allergyId')
+  @RequirePermissions('record:write')
+  @Audit({ action: 'record.allergy.remove', entityType: 'Allergy', idParam: 'allergyId', patientParam: 'id' })
+  removeAllergy(@Param('id') id: string, @Param('allergyId') allergyId: string) {
+    return this.records.removeAllergy(id, allergyId);
+  }
+
+  @Post(':id/medications')
+  @RequirePermissions('record:write')
+  @Audit({ action: 'record.medication.add', entityType: 'Medication', patientParam: 'id' })
+  addMedication(@Param('id') id: string, @Body(new ZodPipe(medicationSchema)) body: z.infer<typeof medicationSchema>) {
+    return this.records.addMedication(id, body);
+  }
+
+  @Patch(':id/medications/:medicationId')
+  @RequirePermissions('record:write')
+  @Audit({ action: 'record.medication.update', entityType: 'Medication', idParam: 'medicationId', patientParam: 'id' })
+  setMedication(@Param('id') id: string, @Param('medicationId') mid: string, @Body(new ZodPipe(z.object({ active: z.boolean() }))) body: { active: boolean }) {
+    return this.records.setMedicationActive(id, mid, body.active);
+  }
+
+  @Post(':id/notes')
+  @RequirePermissions('clinical-note:write')
+  @Audit({ action: 'record.note.create', entityType: 'ClinicalNote', patientParam: 'id' })
+  addNote(@Param('id') id: string, @Body(new ZodPipe(clinicalNoteSchema)) body: z.infer<typeof clinicalNoteSchema>, @CurrentUser() user: AuthUser) {
+    return this.records.addNote(id, body, user);
+  }
+
+  @Patch(':id/notes/:noteId')
+  @RequirePermissions('clinical-note:write')
+  @Audit({ action: 'record.note.update', entityType: 'ClinicalNote', idParam: 'noteId', patientParam: 'id' })
+  updateNote(@Param('noteId') noteId: string, @Body(new ZodPipe(clinicalNoteSchema)) body: z.infer<typeof clinicalNoteSchema>, @CurrentUser() user: AuthUser) {
+    return this.records.updateNote(noteId, body, user);
+  }
+
+  @Post(':id/notes/:noteId/addendum')
+  @RequirePermissions('clinical-note:write')
+  @Audit({ action: 'record.note.addendum', entityType: 'ClinicalNote', idParam: 'noteId', patientParam: 'id' })
+  addendum(@Param('noteId') noteId: string, @Body(new ZodPipe(clinicalNoteSchema)) body: z.infer<typeof clinicalNoteSchema>, @CurrentUser() user: AuthUser) {
+    return this.records.addAddendum(noteId, body, user);
+  }
+
+  @Post(':id/diagnoses')
+  @RequirePermissions('diagnosis:write')
+  @Audit({ action: 'record.diagnosis.create', entityType: 'Diagnosis', patientParam: 'id' })
+  addDiagnosis(@Param('id') id: string, @Body(new ZodPipe(diagnosisSchema)) body: z.infer<typeof diagnosisSchema>, @CurrentUser() user: AuthUser) {
+    return this.records.addDiagnosis(id, body, user);
+  }
+
+  @Get(':id/chart')
+  @RequirePermissions('record:read')
+  @Audit({ action: 'record.chart.read', entityType: 'DentalChart', patientParam: 'id' })
+  chart(@Param('id') id: string) {
+    return this.records.currentChart(id);
+  }
+
+  @Post(':id/chart')
+  @RequirePermissions('record:write')
+  @Audit({ action: 'record.chart.update', entityType: 'DentalChart', patientParam: 'id' })
+  addChart(@Param('id') id: string, @Body(new ZodPipe(dentalChartEntrySchema)) body: z.infer<typeof dentalChartEntrySchema>, @CurrentUser() user: AuthUser) {
+    return this.records.addChartEntry(id, body, user);
+  }
+}
+
+@ApiTags('search')
+@ApiBearerAuth()
+@Controller('search')
+export class SearchController {
+  constructor(
+    private readonly patients: PatientsService,
+    private readonly records: RecordsService,
+  ) {}
+
+  @Get()
+  @RequirePermissions('patient:search', 'record:read')
+  @Audit({ action: 'record.search' })
+  async search(@Query(new ZodPipe(patientSearchSchema)) q: z.infer<typeof patientSearchSchema>) {
+    const [patients, clinical] = await Promise.all([this.patients.search(q.q, q.limit), this.records.globalSearch(q.q)]);
+    return { patients, ...clinical };
+  }
+}

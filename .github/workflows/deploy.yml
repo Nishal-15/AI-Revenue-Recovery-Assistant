@@ -1,0 +1,126 @@
+name: Deploy
+
+# main → build immutable images → staging → smoke tests → (manual approval) → production
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # GitHub OIDC → AWS (no long-lived AWS keys in GitHub)
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  IMAGE_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  build:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    outputs:
+      registry: ${{ steps.ecr.outputs.registry }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.IMAGE_TAG }}" }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with: { role-to-assume: "${{ secrets.AWS_DEPLOY_ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}" }
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
+      - name: Build & push API/worker image (arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          platforms: linux/arm64
+          push: true
+          provenance: true
+          sbom: true
+          tags: ${{ steps.ecr.outputs.registry }}/aesthetiq/api:${{ env.IMAGE_TAG }}
+      - name: Build & push web image (arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          platforms: linux/arm64
+          push: true
+          provenance: true
+          sbom: true
+          build-args: NEXT_PUBLIC_SITE_URL=https://aesthetiq.example
+          tags: ${{ steps.ecr.outputs.registry }}/aesthetiq/web:${{ env.IMAGE_TAG }}
+      - name: Scan pushed images
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.ecr.outputs.registry }}/aesthetiq/api:${{ env.IMAGE_TAG }}
+          severity: CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
+  deploy:
+    needs: build
+    strategy:
+      max-parallel: 1
+      matrix:
+        environment: [staging, production]
+    runs-on: ubuntu-latest
+    # "production" is a protected GitHub environment with required reviewers.
+    environment: ${{ matrix.environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.IMAGE_TAG }}" }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with: { role-to-assume: "${{ secrets.AWS_DEPLOY_ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}" }
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: 1.9.8, terraform_wrapper: false }
+
+      - name: Register task definitions for this image
+        working-directory: infra/terraform
+        env:
+          TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TF_VAR_cloudflare_zone_id: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+          TF_VAR_environment: ${{ matrix.environment }}
+        run: |
+          terraform init -backend-config="key=${{ matrix.environment }}/terraform.tfstate"
+          terraform apply -auto-approve -var image_tag=${{ env.IMAGE_TAG }} -target='aws_ecs_task_definition.svc'
+
+      - name: Run database migrations (one-off Fargate task, must succeed before rollout)
+        working-directory: infra/terraform
+        run: |
+          CLUSTER=$(terraform output -raw ecs_cluster)
+          TASK=$(aws ecs run-task --cluster "$CLUSTER" --launch-type FARGATE \
+            --task-definition "$(terraform output -raw migrate_task_definition)" \
+            --network-configuration "awsvpcConfiguration={subnets=$(terraform output -json private_subnets | jq -c .),securityGroups=[\"$(terraform output -raw app_security_group)\"]}" \
+            --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK"
+          CODE=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" --query 'tasks[0].containers[0].exitCode' --output text)
+          test "$CODE" = "0" || { echo "Migration failed (exit $CODE)"; exit 1; }
+
+      - name: Roll out services (ECS rolling deploy with circuit-breaker rollback)
+        working-directory: infra/terraform
+        env:
+          TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TF_VAR_cloudflare_zone_id: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+          TF_VAR_environment: ${{ matrix.environment }}
+        run: |
+          terraform apply -auto-approve -var image_tag=${{ env.IMAGE_TAG }}
+          CLUSTER=$(terraform output -raw ecs_cluster)
+          aws ecs wait services-stable --cluster "$CLUSTER" --services web api worker
+
+      - name: Smoke tests
+        env: { BASE_URL: "${{ vars.BASE_URL }}" }
+        run: |
+          curl -fsS "$BASE_URL/api/v1/health/ready" | jq -e '.status == "ok"'
+          curl -fsS -o /dev/null -w '%{http_code}\n' "$BASE_URL/" | grep -q 200
+          curl -fsS "$BASE_URL/api/v1/services" | jq -e 'length > 0'
+          # security headers present at the edge
+          curl -fsSI "$BASE_URL/" | grep -qi 'strict-transport-security'
+          curl -fsSI "$BASE_URL/" | grep -qi 'content-security-policy'
