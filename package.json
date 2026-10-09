@@ -28,7 +28,8 @@
     "db:status": "npm run prisma:migrate:status -w @aesthetiq/api",
     "dev:site": "npm run build:shared && npm run dev -w @aesthetiq/site",
     "dev:site:demo": "npm run build:shared && npm run dev:demo -w @aesthetiq/site",
-    "verify:e2e": "npm run verify:e2e -w @aesthetiq/api"
+    "verify:e2e": "npm run verify:e2e -w @aesthetiq/api",
+    "db:password": "npm run db:password -w @aesthetiq/api"
   },
   "devDependencies": {
     "prettier": "^3.3.3",
