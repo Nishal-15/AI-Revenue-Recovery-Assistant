@@ -3,7 +3,9 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Video } from 'lucide-react';
 import { useState } from 'react';
+import Link from 'next/link';
 import { statusTone } from '@/components/admin/shell';
+import { MyVisitRequests } from '@/components/portal/my-visit-requests';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, EmptyState, Skeleton } from '@/components/ui/primitives';
 import { Dialog, DialogContent } from '@/components/ui/radix';
@@ -68,7 +70,13 @@ export default function MyAppointments() {
 
   return (
     <>
-      <h1 className="mb-8 text-4xl text-ink-900">Appointments</h1>
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-4xl text-ink-900">Appointments</h1>
+        <Button asChild variant="ink">
+          <Link href="/portal/book">Request a visit</Link>
+        </Button>
+      </div>
+      <MyVisitRequests />
       {error && (
         <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-danger">
           {error}

@@ -12,6 +12,9 @@ Dental OS sends appointment messages through Meta's **WhatsApp Cloud API**. All 
 | Rescheduled | `appointment_rescheduled_v1` | first name, service, new date/time, reference |
 | Cancelled | `appointment_cancelled_v1` | first name, date/time, rebooking link |
 | Reminder (48 h, 24 h and 2 h before) | `appointment_reminder_v1` | first name, service, date/time, doctor · **quick-reply buttons** "Confirm" and "Reschedule" |
+| Visit request received (patient chose a day + morning/afternoon/evening) | `visit_request_received_v1` | first name, service, day, part of day, reference |
+| Doctor fully booked → alternative times offered | `visit_request_alternatives_v1` | first name, service, day, part of day, portal link |
+| Visit request declined | `visit_request_declined_v1` | first name, service, day, portal link |
 | Payment received | `payment_receipt_v1` | first name, amount, invoice no., portal link |
 
 Behaviour:
@@ -30,6 +33,9 @@ Behaviour:
 4. A **permanent access token**: Business Settings → Users → **System users** → add a system user (Admin) → assign the app and the WhatsApp Business Account with *full control* → **Generate token** with the `whatsapp_business_messaging` and `whatsapp_business_management` permissions and **no expiry**. (The temporary token on the app dashboard expires in 24 hours. Don't use it for anything but a quick test.)
 5. **Message templates** (WhatsApp Manager → Message templates), category **Utility**, language **English (en)**, with the exact names and variable counts in the table above. Example body for `appointment_confirmed_v1`:
    > Hi {{1}}, your {{2}} with {{3}} is confirmed for {{4}}. Reference: {{5}}. Reply here if you need to change it.
+
+   Example body for `visit_request_alternatives_v1`:
+   > Dear {{1}}, thank you for your request for {{2}} on {{3}} ({{4}}). We're sorry — the doctor's diary is already full at that time. We've listed the nearest available times for you; please choose the one that suits you best and it will be confirmed straight away: {{5}}. With apologies for the inconvenience — äesthetiq foundation
 
    For `appointment_reminder_v1`, add two **Quick reply** buttons: `Confirm` and `Reschedule`. Templates must be **approved** before they can be sent; approval usually takes minutes to a day.
 

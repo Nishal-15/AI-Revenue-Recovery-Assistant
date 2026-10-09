@@ -371,6 +371,7 @@ model Service {
 
   doctors            DoctorService[]
   appointments       Appointment[]
+  visitRequests      VisitRequest[]
   treatmentPlanItems TreatmentPlanItem[]
   invoiceItems       InvoiceItem[]
 
@@ -404,6 +405,7 @@ model Doctor {
   timeBlocks      TimeBlock[]
   holidays        Holiday[]
   appointments    Appointment[]
+  visitRequests   VisitRequest[]
   treatmentPlans  TreatmentPlan[]
   prescriptions   Prescription[]
 
@@ -511,6 +513,7 @@ model Patient {
   allergies      Allergy[]
   medications    Medication[]
   appointments   Appointment[]
+  visitRequests  VisitRequest[]
   clinicalNotes  ClinicalNote[]
   diagnoses      Diagnosis[]
   dentalChart    DentalChartEntry[]
@@ -633,6 +636,7 @@ model Appointment {
   prescriptions Prescription[]
   files         MedicalFile[]
   notifications Notification[]
+  visitRequest  VisitRequest?
 
   @@index([doctorId, startsAt])
   @@index([patientId, startsAt])
@@ -1224,4 +1228,50 @@ model AuditLog {
   @@index([actorId, createdAt])
   @@index([action, createdAt])
   @@map("audit_logs")
+}
+
+enum DayPeriod {
+  MORNING
+  AFTERNOON
+  EVENING
+}
+
+enum VisitRequestStatus {
+  PENDING
+  ALTERNATIVES_OFFERED
+  SCHEDULED
+  DECLINED
+  CANCELLED
+}
+
+/// A patient's request for a day + part of day. The clinic fixes the exact time
+/// (creating a confirmed Appointment) or offers alternative times.
+model VisitRequest {
+  id             String             @id @default(cuid())
+  reference      String             @unique
+  patientId      String
+  patient        Patient            @relation(fields: [patientId], references: [id])
+  serviceId      String
+  service        Service            @relation(fields: [serviceId], references: [id])
+  /// preferred doctor; null = any doctor
+  doctorId       String?
+  doctor         Doctor?            @relation(fields: [doctorId], references: [id])
+  date           DateTime           @db.Date
+  period         DayPeriod
+  patientNotes   String?
+  status         VisitRequestStatus @default(PENDING)
+  /// alternatives offered by the clinic: [{ doctorId, start }]
+  offeredOptions Json?
+  /// personal note from the clinic shown with the alternatives / decline
+  clinicMessage  String?
+  appointmentId  String?            @unique
+  appointment    Appointment?       @relation(fields: [appointmentId], references: [id])
+  handledById    String?
+  handledAt      DateTime?          @db.Timestamptz(3)
+  createdAt      DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime           @updatedAt @db.Timestamptz(3)
+
+  @@index([status, date])
+  @@index([patientId, status])
+  @@map("visit_requests")
 }

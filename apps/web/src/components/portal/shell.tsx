@@ -15,7 +15,7 @@ import { useAuth } from '@/stores/auth-store';
 
 const NAV = [
   { href: '/portal', label: 'Overview', Icon: Home },
-  { href: '/portal/book', label: 'Book a visit', Icon: CalendarPlus },
+  { href: '/portal/book', label: 'Request a visit', Icon: CalendarPlus },
   { href: '/portal/appointments', label: 'Appointments', Icon: CalendarDays },
   { href: '/portal/treatment-plans', label: 'Treatment plans', Icon: ClipboardList },
   { href: '/portal/prescriptions', label: 'Prescriptions', Icon: Pill },

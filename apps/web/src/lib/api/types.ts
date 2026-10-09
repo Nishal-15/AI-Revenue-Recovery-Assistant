@@ -172,6 +172,7 @@ export interface AnalyticsDTO {
     totalPatients: number;
     appointmentsToday: number;
     outstandingPaise: number;
+    pendingVisitRequests?: number;
     change: { appointments: number | null; revenue: number | null; newPatients: number | null; noShowRate: number };
   };
   daily: { date: string; total: number; completed: number; confirmed: number; pending: number; cancelled: number; noShow: number }[];
@@ -192,4 +193,39 @@ export interface InsightsDTO {
   doctors: { doctor: { id: string; displayName: string; colorHex: string }; utilization: number; idleMinutes: number; gaps: { from: string; to: string; minutes: number }[] }[];
   highRisk: { id: string; reference: string; patient: string; time: string; service: string; risk: number | null; drivers: string[]; action: string }[];
   pendingApprovals: { id: string; reference: string; service: string; time: string }[];
+}
+
+export type DayPeriodDTO = 'MORNING' | 'AFTERNOON' | 'EVENING';
+export type VisitRequestStatusDTO = 'PENDING' | 'ALTERNATIVES_OFFERED' | 'SCHEDULED' | 'DECLINED' | 'CANCELLED';
+
+export interface VisitRequestDTO {
+  id: string;
+  reference: string;
+  status: VisitRequestStatusDTO;
+  /** YYYY-MM-DD (clinic calendar day) */
+  date: string;
+  period: DayPeriodDTO;
+  patientNotes?: string | null;
+  clinicMessage?: string | null;
+  createdAt: string;
+  handledAt?: string | null;
+  patient?: { id: string; patientCode: string; firstName: string; lastName: string; phone: string };
+  service: { id: string; name: string; durationMinutes: number };
+  doctor?: { id: string; displayName: string; title: string } | null;
+  appointment?: { id: string; reference: string; startsAt: string; status: string; doctor: { displayName: string; title: string } } | null;
+  offeredOptions: { doctorId: string; start: string; doctorName: string }[];
+}
+
+export interface VisitOptionDTO {
+  doctorId: string;
+  doctorName: string;
+  date: string;
+  start: string;
+  localTime: string;
+}
+
+export interface VisitOptionsDTO {
+  request: VisitRequestDTO;
+  sameDay: VisitOptionDTO[];
+  suggested: VisitOptionDTO[];
 }

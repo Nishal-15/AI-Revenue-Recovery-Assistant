@@ -36,7 +36,7 @@ export default function PortalHome() {
         </div>
         <Button asChild variant="gold">
           <Link href="/portal/book">
-            <CalendarPlus /> Book a visit
+            <CalendarPlus /> Request a visit
           </Link>
         </Button>
       </div>

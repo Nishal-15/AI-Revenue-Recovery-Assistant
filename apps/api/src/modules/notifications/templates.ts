@@ -16,6 +16,9 @@ export type TemplateData = Record<string, string>;
 export const TEMPLATE_KEYS = [
   'appointment_requested',
   'appointment_admin_alert',
+  'visit_request_received',
+  'visit_request_alternatives',
+  'visit_request_declined',
   'appointment_confirmed',
   'appointment_rejected',
   'appointment_rescheduled',
@@ -40,6 +43,9 @@ interface TemplateDef {
 export const CHANNEL_MATRIX: Record<TemplateKey, NotificationChannel[]> = {
   appointment_requested: ['WHATSAPP', 'EMAIL'],
   appointment_admin_alert: ['EMAIL', 'IN_APP'],
+  visit_request_received: ['WHATSAPP', 'EMAIL'],
+  visit_request_alternatives: ['WHATSAPP', 'SMS', 'EMAIL'],
+  visit_request_declined: ['WHATSAPP', 'EMAIL'],
   appointment_confirmed: ['WHATSAPP', 'SMS', 'EMAIL'],
   appointment_rejected: ['WHATSAPP', 'SMS', 'EMAIL'],
   appointment_rescheduled: ['WHATSAPP', 'SMS', 'EMAIL'],
@@ -71,6 +77,51 @@ export const TEMPLATES: Record<TemplateKey, TemplateDef> = {
       subject: (d) => `New booking request · ${d.service} · ${d.when}`,
       text: (d) =>
         `A new appointment request needs approval.\n\nService: ${d.service}\nDoctor: ${d.doctor}\nWhen: ${d.when}\nSource: ${d.source}\nNo-show risk: ${d.risk}\n\nReview: ${d.link}`,
+    },
+  },
+  /*
+   * Visit requests (patient picks a day + morning/afternoon/evening).
+   * Data: firstName, service, day ("Tue 14 Oct"), period ("morning"), reference, link,
+   *       options (one per line, alternatives only), message (optional personal note).
+   */
+  visit_request_received: {
+    whatsapp: {
+      name: 'visit_request_received_v1',
+      language: 'en',
+      params: (d) => [d.firstName, d.service, d.day, d.period, d.reference],
+    },
+    email: {
+      subject: (d) => `We've received your request · ${d.reference}`,
+      text: (d) =>
+        `Dear ${d.firstName},\n\nThank you for choosing äesthetiq foundation. We've received your request for ${d.service} on ${d.day} (${d.period}).\n\nOur team is checking the doctor's diary and will confirm an exact time with you shortly — usually within a few working hours.\n\nReference: ${d.reference}\nYou can follow your request here: ${d.link}\n\nWarm regards,\nThe äesthetiq foundation team`,
+    },
+  },
+  visit_request_alternatives: {
+    whatsapp: {
+      name: 'visit_request_alternatives_v1',
+      language: 'en',
+      params: (d) => [d.firstName, d.service, d.day, d.period, d.link],
+    },
+    sms: {
+      text: (d) =>
+        `aesthetiq: Hi ${d.firstName}, we're sorry, the doctor is fully booked on ${d.day} (${d.period}). Please choose another available time here: ${d.link}`,
+    },
+    email: {
+      subject: (d) => `Other times for your ${d.service} · ${d.reference}`,
+      text: (d) =>
+        `Dear ${d.firstName},\n\nThank you for your request for ${d.service} on ${d.day} (${d.period}). We're sorry — the doctor's diary is already full at that time, and we didn't want to keep you waiting.\n\nThese times are currently available:\n${d.options}\n\n${d.message ? `A note from our team: ${d.message}\n\n` : ''}Please choose the one that suits you best in your patient portal and it will be confirmed straight away: ${d.link}\nIf none of these work, just let us know there and we'll find another time.\n\nWith apologies for the inconvenience, and warm regards,\nThe äesthetiq foundation team`,
+    },
+  },
+  visit_request_declined: {
+    whatsapp: {
+      name: 'visit_request_declined_v1',
+      language: 'en',
+      params: (d) => [d.firstName, d.service, d.day, d.link],
+    },
+    email: {
+      subject: () => 'About your appointment request',
+      text: (d) =>
+        `Dear ${d.firstName},\n\nThank you for your request for ${d.service} on ${d.day}. Unfortunately we're unable to arrange this visit.${d.message ? `\n\nA note from our team: ${d.message}` : ''}\n\nWe'd be glad to help you find another option — you can send a new request any time here: ${d.link}, or simply reply to this message.\n\nWarm regards,\nThe äesthetiq foundation team`,
     },
   },
   appointment_confirmed: {

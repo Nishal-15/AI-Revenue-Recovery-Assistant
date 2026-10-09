@@ -78,7 +78,7 @@ function AnalyticsDashboard() {
             <StatTile label="Appointments" value={d.kpis.appointments.toLocaleString('en-IN')} delta={d.kpis.change.appointments} />
             <StatTile label="New patients" value={d.kpis.newPatients.toLocaleString('en-IN')} delta={d.kpis.change.newPatients} />
             <StatTile label="No-show rate" value={`${d.kpis.noShowRate}%`} delta={d.kpis.change.noShowRate} upIsGood={false} period="pts vs previous" />
-            <Link href="/admin/appointments" className="block rounded-2xl border border-champagne-400 bg-champagne-200/40 p-5 transition hover:bg-champagne-200/70">
+            <Link href={d.kpis.pendingVisitRequests ? '/admin/requests' : '/admin/appointments'} className="block rounded-2xl border border-champagne-400 bg-champagne-200/40 p-5 transition hover:bg-champagne-200/70">
               <p className="text-sm text-champagne-700">Awaiting approval</p>
               <p className="mt-2 text-3xl font-semibold text-ink-900">{d.kpis.pendingApprovals}</p>
               <p className="mt-2 text-xs font-medium text-champagne-700">Review requests →</p>

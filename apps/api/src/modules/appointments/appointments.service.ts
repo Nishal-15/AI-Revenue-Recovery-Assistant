@@ -60,7 +60,11 @@ export class AppointmentsService {
    * exclusion constraint as the final guard), scores no-show risk and emits
    * `appointment.requested` so the admin is alerted and the patient notified.
    */
-  async book(input: BookingRequest & { patientId?: string }, actor: AuthUser | undefined) {
+  /**
+   * @param opts.confirmed  create the appointment as CONFIRMED even for a patient actor —
+   *   used when the patient picks one of the times the clinic itself offered.
+   */
+  async book(input: BookingRequest & { patientId?: string }, actor: AuthUser | undefined, opts: { confirmed?: boolean } = {}) {
     const isStaff = !!actor && actor.role !== 'PATIENT';
     const { service } = await this.availability.bookableDoctors(input.serviceId, input.doctorId, isStaff);
     const start = new Date(input.start);
@@ -119,7 +123,7 @@ export class AppointmentsService {
           await tx.patient.update({ where: { id: patientId }, data: { leadId: lead.id } });
         }
 
-        const autoConfirm = isStaff && can(actor!.role, 'appointment:approve');
+        const autoConfirm = !!opts.confirmed || (isStaff && can(actor!.role, 'appointment:approve'));
         const created = await tx.appointment.create({
           data: {
             reference: generateBookingReference(),
@@ -131,7 +135,7 @@ export class AppointmentsService {
             bufferMinutes: service.bufferMinutes,
             status: autoConfirm ? 'CONFIRMED' : 'PENDING',
             approvedAt: autoConfirm ? new Date() : null,
-            approvedById: autoConfirm ? actor!.id : null,
+            approvedById: autoConfirm && isStaff ? actor!.id : null,
             source,
             mode: input.mode,
             patientNotes: input.notes,
@@ -194,9 +198,17 @@ export class AppointmentsService {
     });
   }
 
+  /** Doctors may act only on their own diary; front desk and admins on any. */
+  assertOwnDiary(actor: AuthUser, doctorId: string) {
+    if (actor.role === 'DOCTOR' && actor.doctorId !== doctorId) {
+      throw new ForbiddenException('Doctors can only confirm or decline visits in their own diary');
+    }
+  }
+
   async approve(id: string, actor: AuthUser, note?: string) {
     const videoBase = env().VIDEO_ROOM_BASE_URL;
     const appt = await this.prisma.appointment.findUniqueOrThrow({ where: { id } });
+    this.assertOwnDiary(actor, appt.doctorId);
     const result = await this.transition(
       id,
       'CONFIRMED',
@@ -213,6 +225,8 @@ export class AppointmentsService {
   }
 
   async reject(id: string, actor: AuthUser, reason: string) {
+    const appt = await this.prisma.appointment.findUniqueOrThrow({ where: { id }, select: { doctorId: true } });
+    this.assertOwnDiary(actor, appt.doctorId);
     const result = await this.transition(id, 'REJECTED', actor, { rejectionReason: reason }, reason);
     this.events.emit(Events.AppointmentRejected, { appointmentId: id, actorId: actor.id, reason });
     return result;

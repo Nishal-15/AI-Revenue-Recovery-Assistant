@@ -45,18 +45,21 @@ export class AnalyticsService {
     };
     const todayStart = localToUtc(localDateISO(new Date(), tz), 0, tz);
     const tomorrowStart = new Date(todayStart.getTime() + 86_400_000);
-    const [current, previous, pending, totalPatients, today, outstanding] = await Promise.all([
+    const [current, previous, pending, totalPatients, today, outstanding, pendingRequests] = await Promise.all([
       period(from, to),
       period(prevFrom, from),
       this.prisma.appointment.count({ where: { status: 'PENDING', startsAt: { gte: new Date() } } }),
       this.prisma.patient.count({ where: { deletedAt: null } }),
       this.prisma.appointment.count({ where: { startsAt: { gte: todayStart, lt: tomorrowStart }, status: { notIn: ['REJECTED', 'CANCELLED'] } } }),
       this.prisma.invoice.aggregate({ where: { status: { in: ['ISSUED', 'PARTIALLY_PAID'] } }, _sum: { totalPaise: true, amountPaidPaise: true } }),
+      this.prisma.visitRequest.count({ where: { status: 'PENDING' } }),
     ]);
     const delta = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
     return {
       ...current,
-      pendingApprovals: pending,
+      /** appointment requests at an exact time + day/part-of-day visit requests */
+      pendingApprovals: pending + pendingRequests,
+      pendingVisitRequests: pendingRequests,
       totalPatients,
       appointmentsToday: today,
       outstandingPaise: (outstanding._sum.totalPaise ?? 0) - (outstanding._sum.amountPaidPaise ?? 0),

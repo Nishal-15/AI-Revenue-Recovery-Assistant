@@ -1,7 +1,7 @@
 'use client';
 
 import { can, ROLE_LABELS, type Permission } from '@aesthetiq/shared';
-import { Bell, CalendarClock, CalendarDays, ClipboardList, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Receipt, ScrollText, Search, ShieldCheck, Sofa, UserCog, Users, X } from 'lucide-react';
+import { Bell, CalendarClock, CalendarDays, ClipboardList, Inbox, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Receipt, ScrollText, Search, ShieldCheck, Sofa, UserCog, Users, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -16,6 +16,7 @@ import { useAuth } from '@/stores/auth-store';
 const NAV: { href: string; label: string; Icon: typeof LayoutDashboard; perm?: Permission }[] = [
   { href: '/admin', label: 'Dashboard', Icon: LayoutDashboard },
   { href: '/admin/appointments', label: 'Appointments', Icon: CalendarClock, perm: 'appointment:read' },
+  { href: '/admin/requests', label: 'Visit requests', Icon: Inbox, perm: 'appointment:read' },
   { href: '/admin/schedule', label: 'Schedule & AI', Icon: CalendarDays, perm: 'appointment:read' },
   { href: '/admin/waiting-room', label: 'Waiting room', Icon: Sofa, perm: 'waiting-room:manage' },
   { href: '/admin/patients', label: 'Patients', Icon: Users, perm: 'patient:search' },

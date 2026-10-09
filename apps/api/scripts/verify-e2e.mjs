@@ -100,7 +100,7 @@ async function main() {
   // ── 0. Health & database ─────────────────────────────────────────────────
   const health = await call('GET', '/health/ready');
   check('Health: database reachable', health.status === 200 && health.data?.database?.ok, `postgres ${health.data?.database?.postgres}, latency ${health.data?.database?.latencyMs}ms`);
-  check('Health: migrations applied, none failed', health.data?.database?.migrations?.applied >= 4 && health.data?.database?.migrations?.failed === 0, JSON.stringify(health.data?.database?.migrations));
+  check('Health: migrations applied, none failed', health.data?.database?.migrations?.applied >= 5 && health.data?.database?.migrations?.failed === 0, JSON.stringify(health.data?.database?.migrations));
 
   // ── 1. Authentication, MFA enforcement ───────────────────────────────────
   const bad = await call('POST', '/auth/login', { body: { email: ADMIN_EMAIL, password: 'definitely-wrong-password-1A' } });
@@ -240,6 +240,108 @@ async function main() {
       const recBook = await call('POST', `/appointments/${rebook.data?.id}/cancel`, { token: reception, body: {} });
       check('RBAC: receptionist may cancel appointments', recBook.status === 201);
     }
+  }
+
+  // ── 5b. Visit requests (day + part of day → clinic confirms / offers alternatives) ─
+  const docId = inviteDoc.data?.doctor?.id;
+  if (patientToken && docId) {
+    // Give the doctor full weekday hours again so there is room to work with.
+    const fullWeek = [1, 2, 3, 4, 5, 6].flatMap((d) => [
+      { dayOfWeek: d, startMinute: 600, endMinute: 1080, kind: 'WORK' },
+      { dayOfWeek: d, startMinute: 780, endMinute: 840, kind: 'BREAK', label: 'Lunch' },
+    ]);
+    await call('PUT', `/scheduling/doctors/${docId}/windows`, { token: admin.token, body: { windows: fullWeek } });
+    const svc = services.find((s) => s.isBookableOnline && inviteDoc.data.doctor && s.id === (services.slice(0, 2).find((x) => x.isBookableOnline) ?? {}).id) ?? services.slice(0, 2).find((x) => x.isBookableOnline);
+    const periodOf = (iso) => {
+      const m = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hourCycle: 'h23' }).format(new Date(iso))) * 60;
+      return m < 720 ? 'MORNING' : m < 960 ? 'AFTERNOON' : 'EVENING';
+    };
+    const av = await call('GET', `/scheduling/availability?serviceId=${svc?.id}&doctorId=${docId}&from=${today}&days=21`);
+    const freeByDayPeriod = new Map();
+    for (const s of av.data?.slots ?? []) {
+      const k = `${s.date}|${periodOf(s.start)}`;
+      freeByDayPeriod.set(k, (freeByDayPeriod.get(k) ?? 0) + 1);
+    }
+    const keys = [...freeByDayPeriod.entries()].filter(([, n]) => n >= 2).map(([k]) => k);
+    check('Visit requests: availability grouped by day and part of day', keys.length >= 3, `${keys.length} day/period combinations with room`);
+    const req = (k, extra = {}) => {
+      const [date, period] = k.split('|');
+      return call('POST', '/me/visit-requests', { token: patientToken, body: { serviceId: svc.id, date, period, notes: 'E2E request', ...extra } });
+    };
+
+    // A part of the day with no working hours (Sunday) is refused politely.
+    const sunday = Array.from({ length: 14 }, (_, i) => new Date(Date.now() + (i + 1) * 86_400_000).toISOString().slice(0, 10)).find((d) => new Date(`${d}T12:00:00Z`).getUTCDay() === 0);
+    const full = await call('POST', '/me/visit-requests', { token: patientToken, body: { serviceId: svc.id, date: sunday, period: 'MORNING' } });
+    check('Visit requests: a closed/full part of the day is refused (409)', full.status === 409, full.data?.message);
+
+    // Path A: clinic confirms a time inside the requested period.
+    const r1 = await req(keys[0], { doctorId: docId });
+    check('Visit requests: patient sends day + period request', r1.status === 201 && r1.data?.status === 'PENDING' && /^VR-/.test(r1.data?.reference ?? ''), `status ${r1.status} ${r1.data?.reference ?? r1.data?.message}`);
+    const staffList = await call('GET', '/visit-requests', { token: admin.token });
+    check('Visit requests: clinic sees the request', staffList.data?.some?.((r) => r.id === r1.data?.id));
+    const opts = await call('GET', `/visit-requests/${r1.data?.id}/options`, { token: admin.token });
+    const inPeriod = (opts.data?.sameDay ?? []).every((s) => s.date === keys[0].split('|')[0] && periodOf(s.start) === keys[0].split('|')[1]);
+    check('Visit requests: options are free times inside the requested period', opts.status === 200 && opts.data.sameDay.length > 0 && inPeriod, `${opts.data?.sameDay?.length} same-day, ${opts.data?.suggested?.length} suggested`);
+    const pick = opts.data?.sameDay?.[0];
+    const [sA, sB] = await Promise.all([
+      call('POST', `/visit-requests/${r1.data?.id}/schedule`, { token: admin.token, body: { doctorId: pick?.doctorId, start: pick?.start } }),
+      call('POST', `/visit-requests/${r1.data?.id}/schedule`, { token: admin.token, body: { doctorId: pick?.doctorId, start: opts.data?.sameDay?.[1]?.start ?? pick?.start } }),
+    ]);
+    const okCount = [sA, sB].filter((x) => x.status === 201).length;
+    check('Visit requests: two people confirming at once → exactly one appointment', okCount === 1, `${sA.status},${sB.status}`);
+    const done = [sA, sB].find((x) => x.status === 201)?.data;
+    check('Visit requests: confirmed request has a CONFIRMED appointment', done?.status === 'SCHEDULED' && done?.appointment?.status === 'CONFIRMED', `${done?.status} / ${done?.appointment?.status}`);
+    const mine = await call('GET', '/me/appointments', { token: patientToken });
+    check('Visit requests: patient sees the confirmed appointment', mine.data?.some?.((a) => a.id === done?.appointment?.id && a.status === 'CONFIRMED'));
+
+    // Path B: clinic offers alternatives → patient picks one → confirmed.
+    const r2 = await req(keys[1]);
+    const o2 = await call('GET', `/visit-requests/${r2.data?.id}/options`, { token: admin.token });
+    const alts = (o2.data?.suggested ?? []).slice(0, 3).map((s) => ({ doctorId: s.doctorId, start: s.start }));
+    const offered = await call('POST', `/visit-requests/${r2.data?.id}/offer`, { token: admin.token, body: { options: alts, message: 'E2E: the doctor is in surgery that day.' } });
+    check('Visit requests: clinic offers alternative times', offered.status === 201 && offered.data?.status === 'ALTERNATIVES_OFFERED' && offered.data.offeredOptions.length === alts.length, `status ${offered.status} ${alts.length} options`);
+    const notOffered = await call('POST', `/me/visit-requests/${r2.data?.id}/accept`, { token: patientToken, body: { doctorId: docId, start: new Date(Date.now() + 30 * 86_400_000).toISOString() } });
+    check('Visit requests: patient cannot pick a time that was not offered (400)', notOffered.status === 400);
+    const accepted = await call('POST', `/me/visit-requests/${r2.data?.id}/accept`, { token: patientToken, body: alts[0] });
+    check('Visit requests: patient accepts an offered time → confirmed', accepted.status === 201 && accepted.data?.appointment?.status === 'CONFIRMED', `status ${accepted.status} ${accepted.data?.appointment?.status ?? accepted.data?.message}`);
+
+    // Path C: patient asks for other times, clinic declines politely.
+    const r3 = await req(keys[2]);
+    const o3 = await call('GET', `/visit-requests/${r3.data?.id}/options`, { token: admin.token });
+    await call('POST', `/visit-requests/${r3.data?.id}/offer`, { token: admin.token, body: { options: [{ doctorId: o3.data?.suggested?.[0]?.doctorId, start: o3.data?.suggested?.[0]?.start }] } });
+    const reopened = await call('POST', `/me/visit-requests/${r3.data?.id}/reopen`, { token: patientToken, body: { note: 'Evenings only please' } });
+    check('Visit requests: "none of these suit me" sends it back to the clinic', reopened.data?.status === 'PENDING' && /Evenings only/.test(reopened.data?.patientNotes ?? ''));
+    const declined = await call('POST', `/visit-requests/${r3.data?.id}/decline`, { token: admin.token, body: { reason: 'E2E: we are fully booked this month.' } });
+    check('Visit requests: clinic can decline with a message', declined.data?.status === 'DECLINED');
+    const tooLate = await call('POST', `/visit-requests/${r3.data?.id}/schedule`, { token: admin.token, body: o3.data?.suggested?.[0] ?? {} });
+    check('Visit requests: a handled request cannot be scheduled again (409)', tooLate.status === 409);
+
+    // Doctors act on their own diary only.
+    const inviteDoc2 = await call('POST', '/staff', { token: admin.token, body: { firstName: 'E2E', lastName: `Second ${tag}`, email: `doctor2.${tag}@e2e.test`, role: 'DOCTOR', doctor: { specialization: 'Endodontist', registrationNumber: `E2E2-${tag}`, serviceIds: [svc.id] } } });
+    const doc2Id = inviteDoc2.data?.doctor?.id;
+    if (inviteDoc.data?.setupLink && doc2Id) {
+      await call('PUT', `/scheduling/doctors/${doc2Id}/windows`, { token: admin.token, body: { windows: fullWeek } });
+      const docPw = strongPassword();
+      await call('POST', '/auth/password/reset', { body: { token: new URL(inviteDoc.data.setupLink).searchParams.get('token'), password: docPw } });
+      const d = await signIn(`doctor.${tag}@e2e.test`, docPw);
+      const doctorToken = (await enrolMfa(d.token)).token;
+      const r4 = await req(keys[3] ?? keys[0], { doctorId: doc2Id });
+      const forbidden = await call('GET', `/visit-requests/${r4.data?.id}/options`, { token: doctorToken });
+      check("RBAC: a doctor cannot handle another doctor's request (403)", forbidden.status === 403, `status ${forbidden.status}`);
+      const visible = await call('GET', '/visit-requests', { token: doctorToken });
+      check("RBAC: a doctor's list excludes other doctors' requests", Array.isArray(visible.data) && !visible.data.some((r) => r.id === r4.data?.id));
+      const r5 = await req(keys[4] ?? keys[1], { doctorId: docId });
+      const o5 = await call('GET', `/visit-requests/${r5.data?.id}/options`, { token: doctorToken });
+      const own = o5.data?.sameDay?.[0] ?? o5.data?.suggested?.[0];
+      const docSchedules = await call('POST', `/visit-requests/${r5.data?.id}/schedule`, { token: doctorToken, body: { doctorId: own?.doctorId, start: own?.start } });
+      check('Visit requests: a doctor confirms a request in their own diary', docSchedules.status === 201 && docSchedules.data?.appointment?.status === 'CONFIRMED', `status ${docSchedules.status} ${docSchedules.data?.message ?? ''}`);
+      await call('POST', `/me/visit-requests/${r4.data?.id}/cancel`, { token: patientToken });
+    }
+
+    await new Promise((res) => setTimeout(res, 1500));
+    const msgs = (await call('GET', '/notifications?take=200', { token: admin.token })).data ?? [];
+    const tpl = new Set(msgs.map((n) => n.template));
+    check('Visit requests: polite automated messages recorded (received, alternatives, declined, confirmed)', ['visit_request_received', 'visit_request_alternatives', 'visit_request_declined', 'appointment_confirmed'].every((t) => tpl.has(t)), [...tpl].filter((t) => t.startsWith('visit') || t === 'appointment_confirmed').join(', '));
   }
 
   // ── 6. Billing ───────────────────────────────────────────────────────────

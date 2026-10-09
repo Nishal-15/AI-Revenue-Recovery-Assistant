@@ -8,3 +8,4 @@ export * from './scheduling/intervals';
 export * from './scheduling/slot-engine';
 export * from './scheduling/no-show';
 export * from './catalog';
+export * from './visits';

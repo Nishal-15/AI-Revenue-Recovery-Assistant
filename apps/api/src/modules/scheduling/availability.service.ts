@@ -107,6 +107,28 @@ export class AvailabilityService {
     };
   }
 
+  /**
+   * Clinic-side availability: every free start time per doctor (not collapsed),
+   * with no online-booking lead time. Used when staff turn a visit request into
+   * an exact appointment or pick alternatives.
+   */
+  async staffSlots(serviceId: string, doctorIds: string[] | undefined, fromDate: string, days: number) {
+    const { service, doctors } = await this.bookableDoctors(serviceId, undefined, true);
+    const ids = doctors.map((d) => d.id).filter((id) => !doctorIds || doctorIds.includes(id));
+    if (ids.length === 0) return { service, doctors: [], slots: [] as ReturnType<typeof serializeSlot>[] };
+    const { clinic, doctors: cals } = await this.calendars.load(ids, fromDate, days);
+    const result = findSlots(clinic, cals, {
+      now: new Date(),
+      fromDate,
+      days,
+      durationMinutes: service.durationMinutes,
+      bufferMinutes: service.bufferMinutes,
+      minLeadMinutes: 0,
+      preference: 'ANY',
+    });
+    return { service, doctors: doctors.filter((d) => ids.includes(d.id)), slots: result.slots.map(serializeSlot) };
+  }
+
   /** Authoritative check used inside the booking lock. Throws 409 with a human reason. */
   async assertBookable(input: {
     doctorId: string;

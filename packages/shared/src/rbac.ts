@@ -117,6 +117,8 @@ const DOCTOR: Permission[] = [
   'file:upload',
   'file:read',
   'appointment:read',
+  // Doctors confirm or decline requests for their own diary (enforced per appointment in the API).
+  'appointment:approve',
   'appointment:reschedule',
   'appointment:check-in',
   'waiting-room:manage',
