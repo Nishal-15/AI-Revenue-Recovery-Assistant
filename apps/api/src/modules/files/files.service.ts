@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { MAX_UPLOAD_BYTES, uploadRequestSchema } from '@aesthetiq/shared';
@@ -65,14 +66,27 @@ export class FilesService {
     const e = env();
     let scanDetail = 'not scanned: no malware scanner configured (development)';
     if (e.MALWARE_SCAN_MODE === 'clamav' && e.CLAMAV_HOST) {
-      const clam = new ClamdSession(e.CLAMAV_HOST, e.CLAMAV_PORT);
-      clam.write(file.buffer);
-      const verdict = await clam.finish();
-      if (!verdict.clean) {
+      let verdict: { clean: boolean; detail: string } | null = null;
+      try {
+        const clam = new ClamdSession(e.CLAMAV_HOST, e.CLAMAV_PORT, 30_000);
+        clam.write(file.buffer);
+        verdict = await clam.finish();
+      } catch (err) {
+        // Scanner configured but not reachable (e.g. ClamAV not running on this PC).
+        if (e.NODE_ENV === 'production') {
+          this.logger.error(`Malware scanner unreachable at ${e.CLAMAV_HOST}:${e.CLAMAV_PORT}: ${String(err)}`);
+          throw new ServiceUnavailableException('The virus scanner is unavailable, so the file was not saved. Please try again shortly or contact your administrator.');
+        }
+        this.logger.warn(`Malware scanner unreachable at ${e.CLAMAV_HOST}:${e.CLAMAV_PORT} — saving without a scan (development only)`);
+      }
+      if (!verdict) {
+        scanDetail = 'not scanned: malware scanner unreachable (development)';
+      } else if (!verdict.clean) {
         await this.audit.record({ actorId: actor.id, actorRole: actor.role, action: 'file.rejected_malware', entityType: 'Patient', entityId: input.patientId, metadata: { detail: verdict.detail } });
         throw new BadRequestException('This file failed our security checks and was not saved');
+      } else {
+        scanDetail = verdict.detail;
       }
-      scanDetail = verdict.detail;
     } else if (e.NODE_ENV === 'production' && e.MALWARE_SCAN_MODE !== 'disabled') {
       throw new ConflictException('File uploads need the malware scanner (CLAMAV_HOST) in production');
     }
