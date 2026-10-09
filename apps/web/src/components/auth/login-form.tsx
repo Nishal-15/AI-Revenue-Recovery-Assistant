@@ -28,6 +28,7 @@ export function LoginForm() {
   const [challenge, setChallenge] = useState<OtpChallenge>();
   const [resendIn, setResendIn] = useState(0);
   const [notice, setNotice] = useState<string>();
+  const devConsole = !!challenge?.sentTo.some((t) => t.includes('API console'));
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
@@ -171,10 +172,16 @@ export function LoginForm() {
           <span className="grid size-14 place-items-center rounded-2xl bg-ink-900 text-champagne-300">
             <MailCheck className="size-6" />
           </span>
-          <h1 className="mt-6 text-5xl text-ink-900">Check your email</h1>
-          <p className="mt-3 text-ink-500">
-            We’ve sent a 6-digit sign-in code to <span className="font-medium text-ink-800">{challenge.sentTo.join(' and ')}</span>. It expires in {Math.round(challenge.expiresInSeconds / 60)} minutes.
-          </p>
+          <h1 className="mt-6 text-5xl text-ink-900">{devConsole ? 'Enter your code' : 'Check your email'}</h1>
+          {devConsole ? (
+            <p className="mt-3 text-ink-500">
+              <span className="font-medium text-ink-800">Development mode:</span> no email provider is set up yet, so the 6-digit code is printed in the terminal running <code className="rounded bg-porcelain-200 px-1">npm run dev:api</code>, on a line starting “Sign-in code for…”. It expires in {Math.round(challenge.expiresInSeconds / 60)} minutes.
+            </p>
+          ) : (
+            <p className="mt-3 text-ink-500">
+              We’ve sent a 6-digit sign-in code to <span className="font-medium text-ink-800">{challenge.sentTo.join(' and ')}</span>. It expires in {Math.round(challenge.expiresInSeconds / 60)} minutes.
+            </p>
+          )}
           <form
             className="mt-10 space-y-5"
             onSubmit={(e) => {
@@ -183,7 +190,7 @@ export function LoginForm() {
             }}
           >
             <Field label="Sign-in code" htmlFor="code">
-              <Input id="code" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]*" autoFocus maxLength={7} className="text-center font-mono text-2xl tracking-[0.5em]" required />
+              <Input id="code" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" autoFocus maxLength={6} onChange={(e) => (e.currentTarget.value = e.currentTarget.value.replace(/\D/g, '').slice(0, 6))} className="text-center font-mono text-2xl tracking-[0.5em]" required />
             </Field>
             {error && (
               <p role="alert" className="text-sm text-danger">
