@@ -355,7 +355,13 @@ function SlotStep({ service, doctors, onNext }: { service: ServiceDTO; doctors: 
             </div>
           </div>
         ))}
-        {q.data && q.data.slots.length === 0 && (
+        {q.data && q.data.slots.length === 0 && (doctors.length === 0 || q.data.doctors.length === 0) && (
+          <div className="rounded-3xl bg-porcelain-100 p-8">
+            <p className="font-display text-2xl text-ink-900">Online booking isn’t open for this treatment yet.</p>
+            <p className="mt-2 text-ink-500">No dentist is currently taking online appointments for it. Please call or WhatsApp the clinic and we’ll find a time for you.</p>
+          </div>
+        )}
+        {q.data && q.data.slots.length === 0 && doctors.length > 0 && q.data.doctors.length > 0 && (
           <div className="rounded-3xl bg-porcelain-100 p-8">
             <p className="font-display text-2xl text-ink-900">These two weeks are fully booked.</p>
             {q.data.nearestAhead.length > 0 ? (

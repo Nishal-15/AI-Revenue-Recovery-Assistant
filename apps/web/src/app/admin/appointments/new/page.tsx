@@ -209,7 +209,18 @@ function NewAppointment() {
             {!serviceId && <p className="text-sm text-ink-400">Choose a treatment to see open times.</p>}
             {avail.isLoading && <Skeleton className="h-64" />}
             {avail.error && <p className="text-sm text-danger">{avail.error.message}</p>}
-            {avail.data && byDay.size === 0 && <p className="text-sm text-ink-400">No open times this week. Try “Later” or another doctor.</p>}
+            {doctors.data?.length === 0 && (
+              <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                No doctors are set up yet, so there are no times to offer. Add one under{' '}
+                <Link href="/admin/staff" className="font-semibold underline">
+                  Staff → Invite staff
+                </Link>{' '}
+                (role Doctor) and choose the treatments they perform.
+              </p>
+            )}
+            {avail.data && byDay.size === 0 && !!doctors.data?.length && (
+              <p className="text-sm text-ink-400">{eligibleDoctors.length === 0 ? 'No doctor performs this treatment yet. Assign it to a doctor under Staff.' : 'No open times this week. Try “Later” or another doctor.'}</p>
+            )}
             <div className="max-h-[28rem] space-y-4 overflow-y-auto">
               {[...byDay.entries()].map(([day, slots]) => (
                 <div key={day}>
