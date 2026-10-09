@@ -64,3 +64,10 @@ export const visitRequestAcceptSchema = slotRef;
 
 /** Patient asks for different times. */
 export const visitRequestReopenSchema = z.object({ note: z.string().trim().max(500).optional() });
+
+/** "Dr. Ananya Rao" — without doubling the title when the name already starts with "Dr". */
+export function doctorName(d: { title?: string | null; displayName: string }): string {
+  const name = d.displayName.trim();
+  if (/^dr\.?\s/i.test(name)) return name.replace(/^dr\.?\s+/i, 'Dr. ');
+  return `${d.title?.trim() || 'Dr.'} ${name}`;
+}

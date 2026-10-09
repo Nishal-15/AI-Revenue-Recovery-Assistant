@@ -1,6 +1,6 @@
 'use client';
 
-import { addDaysISO, can, localDateISO } from '@aesthetiq/shared';
+import { addDaysISO, can, doctorName, localDateISO } from '@aesthetiq/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, CheckCircle2 } from 'lucide-react';
 import Link from 'next/link';
@@ -25,6 +25,8 @@ import { useAuth } from '@/stores/auth-store';
 function NewAppointment() {
   const params = useSearchParams();
   const role = useAuth((s) => s.user!.role);
+  // Doctors book into their own diary only (the API enforces this too).
+  const ownDoctorId = useAuth((s) => (s.user?.role === 'DOCTOR' ? s.user.doctorId : undefined));
   const qc = useQueryClient();
   const preselected = params.get('patientId');
   const pre = useApiQuery<PatientSummary>(['patient', preselected], preselected ? `/patients/${preselected}` : null);
@@ -35,7 +37,7 @@ function NewAppointment() {
   const services = useApiQuery<ServiceDTO[]>(['services'], '/services');
   const doctors = useApiQuery<DoctorDTO[]>(['doctors'], '/doctors');
   const [serviceId, setServiceId] = useState('');
-  const [doctorId, setDoctorId] = useState('');
+  const [doctorId, setDoctorId] = useState(ownDoctorId ?? '');
   const today = localDateISO(new Date(), CLINIC_TZ);
   const [from, setFrom] = useState(today);
   const avail = useApiQuery<AvailabilityDTO>(
@@ -54,7 +56,10 @@ function NewAppointment() {
   const eligibleDoctors = doctors.data?.filter((d) => !serviceId || !d.services || d.services.some((s) => s.service.id === serviceId)) ?? [];
   const byDay = new Map<string, SlotDTO[]>();
   for (const s of avail.data?.slots ?? []) byDay.set(s.date, [...(byDay.get(s.date) ?? []), s]);
-  const doctorName = (id: string) => avail.data?.doctors.find((d) => d.id === id)?.displayName ?? doctors.data?.find((d) => d.id === id)?.displayName ?? '';
+  const nameOf = (id: string) => {
+    const d = avail.data?.doctors.find((x) => x.id === id) ?? doctors.data?.find((x) => x.id === id);
+    return d ? doctorName(d) : '';
+  };
 
   async function book() {
     if (!patient || !slot) return;
@@ -166,15 +171,16 @@ function NewAppointment() {
               <Select
                 id="ap-doctor"
                 value={doctorId}
+                disabled={!!ownDoctorId}
                 onChange={(e) => {
                   setDoctorId(e.target.value);
                   setSlot(undefined);
                 }}
               >
-                <option value="">Any available doctor</option>
+                {!ownDoctorId && <option value="">Any available doctor</option>}
                 {eligibleDoctors.map((d) => (
                   <option key={d.id} value={d.id}>
-                    {d.displayName} · {d.specialization}
+                    {doctorName(d)} · {d.specialization}
                   </option>
                 ))}
               </Select>
@@ -239,10 +245,10 @@ function NewAppointment() {
                               ? 'rounded-lg border border-ink-900 bg-ink-900 px-2.5 py-1 text-sm text-white'
                               : 'rounded-lg border border-ink-900/10 px-2.5 py-1 text-sm hover:border-champagne-500 hover:bg-champagne-200/40'
                           }
-                          title={doctorName(s.doctorId)}
+                          title={nameOf(s.doctorId)}
                         >
                           {s.localTime}
-                          {!doctorId && <span className="ml-1 text-xs opacity-60">{doctorName(s.doctorId).split(' ')[0]}</span>}
+                          {!doctorId && <span className="ml-1 text-xs opacity-60">{nameOf(s.doctorId).split(" ").slice(0, 2).join(" ")}</span>}
                         </button>
                       );
                     })}
@@ -254,7 +260,7 @@ function NewAppointment() {
               <p className="text-sm text-ink-500">
                 {slot ? (
                   <>
-                    {fmtDateTime(slot.start)} with <span className="font-medium text-ink-900">{doctorName(slot.doctorId)}</span>
+                    {fmtDateTime(slot.start)} with <span className="font-medium text-ink-900">{nameOf(slot.doctorId)}</span>
                   </>
                 ) : (
                   'No time selected'

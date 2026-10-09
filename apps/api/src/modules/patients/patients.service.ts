@@ -154,8 +154,11 @@ export class PatientsService {
       LIMIT ${limit}`;
   }
 
-  /** Chronological clinical timeline for the EHR view. */
-  async timeline(patientId: string) {
+  /**
+   * Chronological clinical timeline for the EHR view.
+   * `includeFiles` = false for roles without file:read (e.g. nurses), who must not see patient files.
+   */
+  async timeline(patientId: string, includeFiles = true) {
     const [appointments, notes, diagnoses, plans, prescriptions, files] = await Promise.all([
       this.prisma.appointment.findMany({
         where: { patientId },
@@ -172,11 +175,11 @@ export class PatientsService {
       this.prisma.diagnosis.findMany({ where: { patientId }, orderBy: { createdAt: 'desc' } }),
       this.prisma.treatmentPlan.findMany({ where: { patientId }, orderBy: { createdAt: 'desc' }, include: { items: { include: { service: { select: { name: true } } } } } }),
       this.prisma.prescription.findMany({ where: { patientId }, orderBy: { issuedAt: 'desc' }, include: { items: true, doctor: { select: { displayName: true } } } }),
-      this.prisma.medicalFile.findMany({
+      includeFiles ? this.prisma.medicalFile.findMany({
         where: { patientId, deletedAt: null },
         orderBy: { createdAt: 'desc' },
         select: { id: true, kind: true, fileName: true, mimeType: true, sizeBytes: true, scanStatus: true, description: true, teeth: true, createdAt: true },
-      }),
+      }) : Promise.resolve([]),
     ]);
     return { appointments, notes, diagnoses, plans, prescriptions, files };
   }

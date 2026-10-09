@@ -88,7 +88,6 @@ const RECEPTIONIST: Permission[] = [
   'billing:read',
   'payment:record',
   'notification:send',
-  'file:upload',
 ];
 
 const NURSE: Permission[] = [
@@ -96,8 +95,8 @@ const NURSE: Permission[] = [
   'patient:search',
   'record:read',
   'treatment-plan:read',
+  // Nurses upload X-rays, lab reports, records and photos but can't open or download them.
   'file:upload',
-  'file:read',
   'appointment:read',
   'appointment:check-in',
   'waiting-room:manage',
@@ -117,7 +116,8 @@ const DOCTOR: Permission[] = [
   'file:upload',
   'file:read',
   'appointment:read',
-  // Doctors confirm or decline requests for their own diary (enforced per appointment in the API).
+  // Doctors book, confirm, decline and reschedule in their own diary (enforced per appointment in the API).
+  'appointment:create',
   'appointment:approve',
   'appointment:reschedule',
   'appointment:check-in',
@@ -137,10 +137,16 @@ const FINANCE: Permission[] = [
   'treatment-plan:read',
 ];
 
-const PATIENT: Permission[] = ['self:read', 'self:book', 'self:pay', 'self:consent'];
+const PATIENT: Permission[] = ['self:read', 'self:book', 'self:consent'];
 
-/** Clinic Admin runs the clinic: everything except platform-level settings. */
-const CLINIC_ADMIN: Permission[] = PERMISSIONS.filter((p) => !p.startsWith('self:') && p !== 'settings:manage');
+/**
+ * Patient files (X-rays, lab reports, records, photos): uploaded by Super Admin,
+ * Doctor and Nurse; opened/downloaded only by Super Admin and Doctor.
+ */
+const FILE_PERMISSIONS: readonly Permission[] = ['file:upload', 'file:read'];
+
+/** Clinic Admin runs the clinic: everything except platform-level settings and patient files. */
+const CLINIC_ADMIN: Permission[] = PERMISSIONS.filter((p) => !p.startsWith('self:') && p !== 'settings:manage' && !FILE_PERMISSIONS.includes(p));
 
 export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
   SUPER_ADMIN: new Set(PERMISSIONS.filter((p) => !p.startsWith('self:'))),
@@ -170,7 +176,7 @@ export function isStaff(role: Role): boolean {
   return STAFF_ROLES.includes(role);
 }
 
-/** Staff accounts must enrol in TOTP MFA before they can use anything but the enrolment endpoints. */
+/** Staff sign in with password + a one-time code sent to them (email / SMS); tokens without it are refused. */
 export function mfaRequiredFor(role: Role): boolean {
   return isStaff(role);
 }

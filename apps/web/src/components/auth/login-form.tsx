@@ -1,14 +1,14 @@
 'use client';
 
 import { loginSchema } from '@aesthetiq/shared';
-import { KeyRound, ShieldCheck } from 'lucide-react';
+import { KeyRound, MailCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/primitives';
 import { api, ApiError, refreshSession } from '@/lib/api/client';
-import type { LoginResult, SessionPayload } from '@/lib/api/types';
+import type { LoginResult, OtpChallenge, SessionPayload } from '@/lib/api/types';
 import { isDemo } from '@/lib/site-config';
 import { homeFor, useAuth } from '@/stores/auth-store';
 
@@ -25,7 +25,9 @@ export function LoginForm() {
   const params = useSearchParams();
   const setSession = useAuth((s) => s.setSession);
   const [stage, setStage] = useState<'password' | 'mfa' | 'forgot' | 'forgot-sent'>('password');
-  const [mfaToken, setMfaToken] = useState('');
+  const [challenge, setChallenge] = useState<OtpChallenge>();
+  const [resendIn, setResendIn] = useState(0);
+  const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
@@ -46,7 +48,7 @@ export function LoginForm() {
     const next = params.get('next');
     // only same-site relative redirects (prevents open-redirects)
     const safeNext = next && next.startsWith('/') && !next.startsWith('//') ? next : null;
-    router.replace(s.user.mfaEnrollmentRequired ? '/admin/security' : (safeNext ?? homeFor(s.user)));
+    router.replace(safeNext ?? homeFor(s.user));
   };
 
   async function login(email: string, password: string) {
@@ -57,7 +59,8 @@ export function LoginForm() {
     try {
       const r = await api.post<LoginResult>('/auth/login', parsed.data);
       if ('mfaRequired' in r) {
-        setMfaToken(r.mfaToken);
+        setChallenge(r);
+        setResendIn(30);
         setStage('mfa');
       } else finish(r);
     } catch (err) {
@@ -71,11 +74,32 @@ export function LoginForm() {
     setError(undefined);
     setBusy(true);
     try {
-      finish(await api.post<SessionPayload>('/auth/mfa/verify', { mfaToken, code: code.trim() }));
+      finish(await api.post<SessionPayload>('/auth/mfa/verify', { mfaToken: challenge?.mfaToken, code: code.replace(/\s/g, '') }));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'That code did not work');
     } finally {
       setBusy(false);
+    }
+  }
+
+  // Countdown before a new code can be requested.
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const t = setTimeout(() => setResendIn((n) => n - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendIn]);
+
+  async function resend() {
+    if (!challenge || resendIn > 0) return;
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const r = await api.post<{ sentTo: string[] }>('/auth/otp/resend', { mfaToken: challenge.mfaToken });
+      setChallenge({ ...challenge, sentTo: r.sentTo });
+      setNotice('A new code is on its way.');
+      setResendIn(30);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not send a new code');
     }
   }
 
@@ -142,13 +166,15 @@ export function LoginForm() {
         </>
       )}
 
-      {stage === 'mfa' && (
+      {stage === 'mfa' && challenge && (
         <>
           <span className="grid size-14 place-items-center rounded-2xl bg-ink-900 text-champagne-300">
-            <ShieldCheck className="size-6" />
+            <MailCheck className="size-6" />
           </span>
-          <h1 className="mt-6 text-5xl text-ink-900">Two-step verification</h1>
-          <p className="mt-3 text-ink-500">Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+          <h1 className="mt-6 text-5xl text-ink-900">Check your email</h1>
+          <p className="mt-3 text-ink-500">
+            We’ve sent a 6-digit sign-in code to <span className="font-medium text-ink-800">{challenge.sentTo.join(' and ')}</span>. It expires in {Math.round(challenge.expiresInSeconds / 60)} minutes.
+          </p>
           <form
             className="mt-10 space-y-5"
             onSubmit={(e) => {
@@ -156,18 +182,41 @@ export function LoginForm() {
               void verify(String(new FormData(e.currentTarget).get('code')));
             }}
           >
-            <Field label="Verification code" htmlFor="code">
-              <Input id="code" name="code" inputMode="numeric" autoComplete="one-time-code" autoFocus maxLength={10} className="text-center font-mono text-2xl tracking-[0.5em]" required />
+            <Field label="Sign-in code" htmlFor="code">
+              <Input id="code" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]*" autoFocus maxLength={7} className="text-center font-mono text-2xl tracking-[0.5em]" required />
             </Field>
             {error && (
               <p role="alert" className="text-sm text-danger">
                 {error}
               </p>
             )}
+            {notice && !error && (
+              <p role="status" className="text-sm text-[#006300]">
+                {notice}
+              </p>
+            )}
             <Button type="submit" variant="ink" size="lg" className="w-full" loading={busy}>
-              Verify
+              Verify and sign in
             </Button>
           </form>
+          <div className="mt-6 flex justify-between text-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setStage('password');
+                setChallenge(undefined);
+                setError(undefined);
+                setNotice(undefined);
+              }}
+              className="text-ink-500 hover:text-ink-900"
+            >
+              ← Use a different account
+            </button>
+            <button type="button" onClick={() => void resend()} disabled={resendIn > 0} className="font-semibold text-champagne-700 disabled:font-normal disabled:text-ink-400">
+              {resendIn > 0 ? `Resend code in ${resendIn}s` : 'Resend code'}
+            </button>
+          </div>
+          <p className="mt-6 text-xs text-ink-400">Didn’t get it? Check your spam folder. Never share this code — the clinic will never ask for it.</p>
         </>
       )}
 

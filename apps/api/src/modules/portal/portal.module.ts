@@ -51,7 +51,9 @@ export class PortalController {
   async dashboard(@CurrentUser() user: AuthUser) {
     const id = patientId(user);
     const now = new Date();
-    const [patient, upcoming, plans, invoices, prescriptions, files, pendingConsents] = await Promise.all([
+    // The patient portal shows visits, requests and consent forms only; clinical files,
+    // treatment plans, prescriptions and invoices are managed by the clinic.
+    const [patient, upcoming, openRequests, pendingConsents] = await Promise.all([
       this.prisma.patient.findUniqueOrThrow({ where: { id }, select: { patientCode: true, firstName: true, lastName: true, createdAt: true } }),
       this.prisma.appointment.findMany({
         where: { patientId: id, startsAt: { gte: now }, status: { in: ['PENDING', 'CONFIRMED'] } },
@@ -59,27 +61,10 @@ export class PortalController {
         take: 5,
         include: { service: { select: { name: true, durationMinutes: true } }, doctor: { select: { displayName: true, title: true } } },
       }),
-      this.prisma.treatmentPlan.findMany({ where: { patientId: id, status: { in: ['PROPOSED', 'ACCEPTED', 'IN_PROGRESS'] } }, include: { items: true } }),
-      this.prisma.invoice.findMany({ where: { patientId: id, status: { in: ['ISSUED', 'PARTIALLY_PAID'] } }, select: { id: true, number: true, totalPaise: true, amountPaidPaise: true, dueDate: true } }),
-      this.prisma.prescription.count({ where: { patientId: id } }),
-      this.prisma.medicalFile.count({ where: { patientId: id, deletedAt: null, visibleToPatient: true, scanStatus: 'CLEAN' } }),
+      this.prisma.visitRequest.count({ where: { patientId: id, status: { in: ['PENDING', 'ALTERNATIVES_OFFERED'] } } }),
       this.pendingConsents(id),
     ]);
-    return {
-      patient,
-      upcoming,
-      activePlans: plans.map((p) => ({
-        id: p.id,
-        title: p.title,
-        status: p.status,
-        estimateTotalPaise: p.estimateTotalPaise,
-        progress: p.items.length ? Math.round((p.items.filter((i) => i.status === 'DONE').length / p.items.length) * 100) : 0,
-      })),
-      outstandingPaise: invoices.reduce((s, i) => s + i.totalPaise - i.amountPaidPaise, 0),
-      openInvoices: invoices,
-      counts: { prescriptions, files },
-      pendingConsents,
-    };
+    return { patient, upcoming, openRequests, pendingConsents };
   }
 
   @Get('profile')

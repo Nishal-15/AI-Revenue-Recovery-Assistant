@@ -56,6 +56,23 @@ describe('rbac', () => {
     expect(canManageRole('RECEPTIONIST', 'NURSE')).toBe(false);
     expect(mfaRequiredFor('PATIENT')).toBe(false);
   });
+
+  it('restricts patient files: upload by admin/doctor/nurse, view by admin/doctor only', () => {
+    expect(can('SUPER_ADMIN', 'file:upload') && can('SUPER_ADMIN', 'file:read')).toBe(true);
+    expect(can('DOCTOR', 'file:upload') && can('DOCTOR', 'file:read')).toBe(true);
+    expect(can('NURSE', 'file:upload')).toBe(true);
+    expect(can('NURSE', 'file:read')).toBe(false);
+    for (const r of ['CLINIC_ADMIN', 'RECEPTIONIST', 'FINANCE', 'PATIENT'] as const) {
+      expect(can(r, 'file:upload')).toBe(false);
+      expect(can(r, 'file:read')).toBe(false);
+    }
+  });
+
+  it('lets doctors book, approve and reschedule', () => {
+    expect(can('DOCTOR', 'appointment:create')).toBe(true);
+    expect(can('DOCTOR', 'appointment:approve')).toBe(true);
+    expect(can('DOCTOR', 'appointment:reschedule')).toBe(true);
+  });
 });
 
 describe('GST invoice maths', () => {

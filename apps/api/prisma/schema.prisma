@@ -278,6 +278,8 @@ model Session {
   ip        String?
   expiresAt DateTime  @db.Timestamptz(3)
   rotatedAt DateTime? @db.Timestamptz(3)
+  /// true once the one-time sign-in code was verified (carried across refreshes)
+  mfaVerified Boolean   @default(false)
   revokedAt DateTime? @db.Timestamptz(3)
   createdAt DateTime  @default(now()) @db.Timestamptz(3)
 

@@ -49,28 +49,29 @@ export class TokenService {
     });
   }
 
-  signMfaChallenge(userId: string): string {
+  /** Short-lived token identifying a pending sign-in (password OK, one-time code not yet verified). */
+  signMfaChallenge(userId: string, challengeId: string): string {
     return this.jwt.sign(
-      { sub: userId, purpose: 'mfa' },
-      { secret: env().JWT_MFA_SECRET, expiresIn: 300, algorithm: 'HS256', issuer: 'aesthetiq-api' },
+      { sub: userId, cid: challengeId, purpose: 'otp' },
+      { secret: env().JWT_MFA_SECRET, expiresIn: 600, algorithm: 'HS256', issuer: 'aesthetiq-api' },
     );
   }
 
-  async verifyMfaChallenge(token: string): Promise<string> {
+  async verifyMfaChallenge(token: string): Promise<{ userId: string; challengeId: string }> {
     try {
-      const p = await this.jwt.verifyAsync<{ sub: string; purpose: string }>(token, {
+      const p = await this.jwt.verifyAsync<{ sub: string; cid: string; purpose: string }>(token, {
         secret: env().JWT_MFA_SECRET,
         algorithms: ['HS256'],
         issuer: 'aesthetiq-api',
       });
-      if (p.purpose !== 'mfa') throw new Error();
-      return p.sub;
+      if (p.purpose !== 'otp' || !p.cid) throw new Error();
+      return { userId: p.sub, challengeId: p.cid };
     } catch {
       throw new UnauthorizedException('Your sign-in attempt expired. Please sign in again.');
     }
   }
 
-  async createSession(userId: string, meta: RequestMeta, familyId: string = randomUUID()) {
+  async createSession(userId: string, meta: RequestMeta, familyId: string = randomUUID(), mfaVerified = false) {
     const refreshToken = randomBytes(48).toString('base64url');
     const session = await this.prisma.session.create({
       data: {
@@ -79,6 +80,7 @@ export class TokenService {
         tokenHash: sha256(refreshToken),
         ip: meta.ip,
         userAgent: meta.userAgent,
+        mfaVerified,
         expiresAt: new Date(Date.now() + env().REFRESH_TTL_DAYS * 86_400_000),
       },
     });
@@ -115,9 +117,9 @@ export class TokenService {
     if (user.status !== 'ACTIVE') throw new UnauthorizedException('Account disabled');
 
     await this.prisma.session.update({ where: { id: existing.id }, data: { rotatedAt: new Date() } });
-    const { session, refreshToken: next } = await this.createSession(user.id, meta, existing.familyId);
+    const { session, refreshToken: next } = await this.createSession(user.id, meta, existing.familyId, existing.mfaVerified);
     const subject: TokenSubject = { id: user.id, role: user.role, patientId: user.patient?.id, doctorId: user.doctor?.id };
-    const mfaOk = user.role === 'PATIENT' || user.mfaEnabled;
+    const mfaOk = user.role === 'PATIENT' || existing.mfaVerified;
     return { accessToken: this.signAccess(subject, session.familyId, mfaOk), refreshToken: next, user };
   }
 

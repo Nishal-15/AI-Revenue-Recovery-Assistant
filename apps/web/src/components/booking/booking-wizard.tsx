@@ -1,6 +1,6 @@
 'use client';
 
-import { addDaysISO, bookingRequestSchema, localDateISO } from '@aesthetiq/shared';
+import { addDaysISO, bookingRequestSchema, doctorName, localDateISO } from '@aesthetiq/shared';
 import { ArrowLeft, Bell, CalendarPlus, Check, CheckCircle2, Clock, MessageCircle, Sparkles, Video, Building2 } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -158,11 +158,11 @@ export function BookingWizard() {
                 className={cn('flex gap-4 rounded-2xl border bg-white p-4 text-left transition hover:-translate-y-0.5 hover:shadow-lift', b.doctorId === d.id ? 'border-champagne-500' : 'border-ink-900/[0.07]')}
               >
                 <span className="block h-28 w-22 shrink-0 overflow-hidden rounded-xl">
-                  <DoctorPortrait name={`${d.title} ${d.displayName}`} color={d.colorHex ?? '#B8935A'} />
+                  <DoctorPortrait name={`${doctorName(d)}`} color={d.colorHex ?? '#B8935A'} />
                 </span>
                 <span className="py-1">
                   <span className="block font-display text-xl text-ink-900">
-                    {d.title} {d.displayName}
+                    {doctorName(d)}
                   </span>
                   <span className="mt-1 block text-sm text-ink-500">{d.specialization}</span>
                 </span>
@@ -215,9 +215,9 @@ function SlotStep({ service, doctors, onNext }: { service: ServiceDTO; doctors: 
   const days = Array.from({ length: 14 }, (_, i) => addDaysISO(windowStart, i));
   const selectedDate = date ?? days.find((d) => (q.data?.availabilityByDate[d] ?? 0) > 0);
   const daySlots = (q.data?.slots ?? []).filter((s) => s.date === selectedDate);
-  const doctorName = (id: string) => {
+  const nameOf = (id: string) => {
     const d = doctors.find((x) => x.id === id) ?? q.data?.doctors.find((x) => x.id === id);
-    return d ? `${d.title} ${d.displayName}` : '';
+    return d ? `${doctorName(d)}` : '';
   };
   const groups = [
     { label: 'Morning', slots: daySlots.filter((s) => s.localTime < '12:00') },
@@ -244,7 +244,7 @@ function SlotStep({ service, doctors, onNext }: { service: ServiceDTO; doctors: 
     <section aria-labelledby="step-slot">
       <h2 id="step-slot" className="text-4xl text-ink-900 sm:text-5xl">Pick a time</h2>
       <p className="mt-3 text-ink-500">
-        {service.name} · {service.durationMinutes} minutes{b.doctorId ? ` · ${doctorName(b.doctorId)}` : ' · any specialist'}
+        {service.name} · {service.durationMinutes} minutes{b.doctorId ? ` · ${nameOf(b.doctorId)}` : ' · any specialist'}
       </p>
 
       <div className="mt-8 flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Time of day preference">
@@ -278,7 +278,7 @@ function SlotStep({ service, doctors, onNext }: { service: ServiceDTO; doctors: 
                 className="glass rounded-2xl p-4 text-left transition hover:ring-2 hover:ring-champagne-400/60 disabled:opacity-60"
               >
                 <span className="block font-display text-xl">{fmt(s.start, { weekday: 'short', day: 'numeric', month: 'short' })} · {fmt(s.start, { hour: 'numeric', minute: '2-digit' })}</span>
-                <span className="mt-1 block text-xs text-porcelain-200/70">{doctorName(s.doctorId)}</span>
+                <span className="mt-1 block text-xs text-porcelain-200/70">{nameOf(s.doctorId)}</span>
                 {s.reasons[0] && <span className="mt-2 block text-[0.7rem] text-champagne-200/80">{s.reasons[0]}</span>}
               </button>
             ))}
@@ -343,7 +343,7 @@ function SlotStep({ service, doctors, onNext }: { service: ServiceDTO; doctors: 
                   type="button"
                   disabled={!!holding}
                   onClick={() => choose(s)}
-                  title={b.doctorId ? undefined : doctorName(s.doctorId)}
+                  title={b.doctorId ? undefined : nameOf(s.doctorId)}
                   className={cn(
                     'h-11 rounded-xl border text-sm font-medium transition hover:border-champagne-500 hover:bg-champagne-200/40',
                     holding === s.start ? 'border-champagne-500 bg-champagne-200' : 'border-ink-900/10 bg-white text-ink-800',
@@ -535,7 +535,7 @@ function DetailsStep({ service, doctor, onBooked }: { service: ServiceDTO; docto
             </div>
             <div className="flex justify-between gap-4">
               <dt className="text-porcelain-200/60">With</dt>
-              <dd>{doctor ? `${doctor.title} ${doctor.displayName}` : 'Your specialist'}</dd>
+              <dd>{doctor ? `${doctorName(doctor)}` : 'Your specialist'}</dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt className="text-porcelain-200/60">Duration</dt>
@@ -592,7 +592,7 @@ function Confirmation({ appointment: a, onDone }: { appointment: AppointmentDTO;
       </div>
       <h2 id="step-done" className="mt-8 text-5xl text-ink-900">Request received</h2>
       <p className="mt-4 text-lg text-ink-500">
-        {a.service.name} with {a.doctor.title} {a.doctor.displayName}
+        {a.service.name} with {doctorName(a.doctor)}
         <br />
         <strong className="text-ink-800">{fmtDateTime(a.startsAt)} IST</strong>
       </p>

@@ -119,3 +119,41 @@ export function qs(params: Record<string, string | number | boolean | undefined 
   const s = p.toString();
   return s ? `?${s}` : '';
 }
+
+/** Authenticated request with a raw body (multipart uploads) or raw response (blobs); retries once after a token refresh. */
+async function authed(method: Method, path: string, body?: FormData): Promise<Response> {
+  const send = (token: string | null) =>
+    fetch(`${BASE}${path}`, { method, credentials: 'include', headers: token ? { authorization: `Bearer ${token}` } : {}, body });
+  const token = useAuth.getState().accessToken;
+  let res = await send(token);
+  if (res.status === 401 && token) {
+    const session = await refreshSession();
+    if (!session) {
+      useAuth.getState().clear();
+      throw new ApiError('Your session has ended. Please sign in again.', 401, 'SESSION_EXPIRED');
+    }
+    res = await send(session.accessToken);
+  }
+  return res;
+}
+
+/** multipart/form-data upload (e.g. patient files). */
+export async function uploadForm<T>(path: string, form: FormData): Promise<T> {
+  return parse<T>(await authed('POST', path, form));
+}
+
+/** Fetch an authenticated file as a Blob (for in-app viewing). */
+export async function fetchBlob(path: string): Promise<Blob> {
+  const res = await authed('GET', path);
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    let message = 'Could not open the file';
+    try {
+      message = JSON.parse(text).message ?? message;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(message, res.status);
+  }
+  return res.blob();
+}

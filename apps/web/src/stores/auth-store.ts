@@ -28,4 +28,4 @@ export const useAuth = create<AuthState>((set) => ({
   clear: () => set({ accessToken: null, user: null, status: 'anonymous' }),
 }));
 
-export const homeFor = (u: PublicUser) => (u.role === 'PATIENT' ? '/portal' : u.mfaEnrollmentRequired ? '/admin/security' : '/admin');
+export const homeFor = (u: PublicUser) => (u.role === 'PATIENT' ? '/portal' : '/admin');

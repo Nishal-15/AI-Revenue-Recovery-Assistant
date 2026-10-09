@@ -33,7 +33,7 @@ const reportQuery = z.object({ from: z.iso.date(), to: z.iso.date() });
 const checkoutBody = z.object({ orderId: z.string(), paymentId: z.string(), signature: z.string() });
 
 function assertBillingRead(user: AuthUser) {
-  if (user.role !== 'PATIENT' && !can(user.role, 'billing:read')) throw new ForbiddenException();
+  if (user.role === 'PATIENT' || !can(user.role, 'billing:read')) throw new ForbiddenException();
 }
 
 @ApiTags('billing')
@@ -118,7 +118,7 @@ export class BillingController {
   @Throttle({ default: { limit: 10, ttl: 600_000 } })
   @Audit({ action: 'payment.order.create', entityType: 'Invoice', idParam: 'id' })
   order(@Param('id') id: string, @CurrentUser() user: AuthUser) {
-    if (user.role !== 'PATIENT' && !can(user.role, 'payment:record')) throw new ForbiddenException();
+    if (user.role === 'PATIENT' || !can(user.role, 'payment:record')) throw new ForbiddenException();
     return this.billing.createOnlineOrder(id, user);
   }
 

@@ -162,19 +162,6 @@ export class UsersController {
     return user;
   }
 
-  /** Lost authenticator: admin resets MFA; the user must enrol again at next sign-in. */
-  @Post(':id/reset-mfa')
-  @RequirePermissions('user:manage')
-  @Audit({ action: 'staff.mfa.reset', entityType: 'User', idParam: 'id' })
-  async resetMfa(@Param('id') id: string, @CurrentUser() actor: AuthUser) {
-    const target = await this.prisma.user.findUnique({ where: { id }, select: { role: true } });
-    if (!target) throw new NotFoundException();
-    this.assertManageable(actor, target.role);
-    await this.prisma.user.update({ where: { id }, data: { mfaEnabled: false, mfaSecretEnc: null, mfaRecoveryHashes: [] } });
-    await this.tokens.revokeAllForUser(id);
-    return { ok: true };
-  }
-
   @Get(':id/shifts')
   @RequirePermissions('user:manage')
   shifts(@Param('id') id: string) {

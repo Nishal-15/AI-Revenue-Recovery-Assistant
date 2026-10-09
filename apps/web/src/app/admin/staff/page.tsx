@@ -2,7 +2,7 @@
 
 import { can, canManageRole, createStaffSchema, ROLE_LABELS, STAFF_ROLES, type Role } from '@aesthetiq/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { CalendarClock, Copy, KeyRound, Pencil, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react';
+import { CalendarClock, Copy, Pencil, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { PageTitle } from '@/components/admin/shell';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,6 @@ interface Staff {
   lastName: string;
   role: Role;
   status: 'ACTIVE' | 'SUSPENDED' | 'DEACTIVATED' | string;
-  mfaEnabled: boolean;
   lastLoginAt?: string | null;
   staffProfile?: { department?: string | null; designation?: string | null } | null;
   doctor?: { id: string; slug: string; specialization: string } | null;
@@ -39,7 +38,7 @@ export default function StaffPage() {
     <>
       <PageTitle
         title="Staff & access"
-        subtitle="Role-based access. Staff must enrol in two-factor authentication before they can open any record."
+        subtitle="Role-based access. Staff sign in with their password plus a one-time code sent to their email."
         actions={
           <Button variant="ink" size="sm" onClick={() => setInviting(true)}>
             <UserPlus /> Invite staff
@@ -53,7 +52,6 @@ export default function StaffPage() {
             <tr>
               <th className="px-5 py-3 font-medium">Name</th>
               <th className="px-5 py-3 font-medium">Role</th>
-              <th className="px-5 py-3 font-medium">Two-factor</th>
               <th className="px-5 py-3 font-medium">Status</th>
               <th className="px-5 py-3 font-medium">Last sign-in</th>
               <th className="px-5 py-3 font-medium sr-only">Actions</th>
@@ -62,7 +60,7 @@ export default function StaffPage() {
           <tbody className="divide-y divide-ink-900/[0.05]">
             {q.isLoading && (
               <tr>
-                <td colSpan={6} className="p-5">
+                <td colSpan={5} className="p-5">
                   <Skeleton className="h-40" />
                 </td>
               </tr>
@@ -80,17 +78,6 @@ export default function StaffPage() {
                   <td className="px-5 py-3">
                     <Badge tone="gold">{ROLE_LABELS[s.role] ?? titleCase(s.role)}</Badge>
                     {(s.doctor?.specialization ?? s.staffProfile?.designation) && <p className="mt-1 text-xs text-ink-400">{s.doctor?.specialization ?? s.staffProfile?.designation}</p>}
-                  </td>
-                  <td className="px-5 py-3">
-                    {s.mfaEnabled ? (
-                      <span className="flex items-center gap-1 text-[#006300]">
-                        <ShieldCheck className="size-4" /> Enabled
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1 text-amber-800">
-                        <ShieldAlert className="size-4" /> Pending enrolment
-                      </span>
-                    )}
                   </td>
                   <td className="px-5 py-3">
                     <Badge tone={s.status === 'ACTIVE' ? 'success' : 'neutral'}>{titleCase(s.status)}</Badge>
@@ -153,7 +140,7 @@ function InviteDialog({ actorRole, onClose }: { actorRole: Role; onClose: () => 
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent title="Invite a team member" description="They’ll receive a secure link to set a password, then enrol in two-factor authentication.">
+      <DialogContent title="Invite a team member" description="They’ll receive a secure link to set a password. Each sign-in also needs a one-time code sent to their email.">
         <form
           className="grid gap-4 sm:grid-cols-2"
           onSubmit={async (e) => {
@@ -322,20 +309,6 @@ function EditDialog({ staff, actorRole, onClose }: { staff: Staff; actorRole: Ro
           <Button type="submit" variant="ink" loading={busy} className="sm:col-span-2">
             Save changes
           </Button>
-          {staff.mfaEnabled && (
-            <Button
-              type="button"
-              variant="outline"
-              className="sm:col-span-2"
-              disabled={busy}
-              onClick={() => {
-                if (confirm(`Reset two-factor for ${staff.firstName}? They will have to enrol again at next sign-in.`))
-                  void run(() => api.post(`/staff/${staff.id}/reset-mfa`, {}), 'Two-factor reset. They will enrol again at next sign-in.');
-              }}
-            >
-              <KeyRound /> Reset two-factor
-            </Button>
-          )}
         </form>
       </DialogContent>
     </Dialog>

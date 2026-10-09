@@ -44,6 +44,10 @@ const schema = z.object({
   ADMIN_ALERT_EMAIL: z.string().optional(),
 
   // Storage
+  /** 'local' = encrypted files on this server's disk (single server / development); 's3' = S3 or Supabase Storage (S3 protocol). */
+  STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
+  /** Folder for STORAGE_DRIVER=local. Default: <repo>/storage/files */
+  STORAGE_DIR: z.string().optional(),
   S3_REGION: z.string().default('ap-south-1'),
   S3_BUCKET: z.string().default('aesthetiq-medical'),
   S3_ENDPOINT: z.string().optional(),

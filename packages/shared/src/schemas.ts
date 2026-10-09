@@ -289,6 +289,16 @@ export const prescriptionSchema = z.object({
 });
 
 export const FILE_KINDS = ['XRAY', 'INTRAORAL_PHOTO', 'REPORT', 'PRESCRIPTION', 'CONSENT', 'OTHER'] as const;
+/** File types staff can upload from the clinic, with their display names. */
+export const UPLOADABLE_FILE_KINDS = ['XRAY', 'REPORT', 'OTHER', 'INTRAORAL_PHOTO'] as const;
+export const FILE_KIND_LABELS: Record<(typeof FILE_KINDS)[number], string> = {
+  XRAY: 'X-ray',
+  REPORT: 'Lab report',
+  OTHER: 'Patient record',
+  INTRAORAL_PHOTO: 'Clinical photo',
+  PRESCRIPTION: 'Prescription',
+  CONSENT: 'Consent form',
+};
 export const ALLOWED_UPLOAD_MIME = [
   'image/jpeg',
   'image/png',

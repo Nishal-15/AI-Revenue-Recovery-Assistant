@@ -1,5 +1,6 @@
 'use client';
 
+import { doctorName } from '@aesthetiq/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Video } from 'lucide-react';
 import { useState } from 'react';
@@ -38,7 +39,7 @@ export default function MyAppointments() {
       <div className="flex-1">
         <p className="font-medium text-ink-900">{fmtDateTime(a.startsAt)}</p>
         <p className="text-sm text-ink-500">
-          {a.service.name} · {a.doctor.title} {a.doctor.displayName}
+          {a.service.name} · {doctorName(a.doctor)}
           {a.mode === 'VIRTUAL' && (
             <span className="ml-2 inline-flex items-center gap-1 text-mist-700">
               <Video className="size-3.5" /> Virtual
@@ -117,7 +118,7 @@ function MoveDialog({ a, onClose }: { a: AppointmentDTO; onClose: () => void }) 
   };
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent title="Choose a new time" description={`${a.service.name} with ${a.doctor.title} ${a.doctor.displayName}`}>
+      <DialogContent title="Choose a new time" description={`${a.service.name} with ${doctorName(a.doctor)}`}>
         {q.isLoading && <Skeleton className="h-40" />}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {(q.data?.recommended.length ? q.data.recommended : (q.data?.slots ?? []).slice(0, 12)).map((s) => (

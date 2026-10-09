@@ -101,7 +101,7 @@ export class NotificationsListener {
           firstName: patient.firstName,
           amount: formatINR(pay.amountPaise),
           invoice: pay.invoice.number ?? '',
-          link: `${env().APP_URL}/portal/invoices`,
+          link: `${env().APP_URL}/portal`,
         },
         recipients: { email: patient.email, phone: patient.phone },
         optIns: { whatsapp: patient.whatsappOptIn, email: patient.emailOptIn },
@@ -118,7 +118,7 @@ export class NotificationsListener {
       if (!inv) return;
       await this.notifications.dispatch({
         template: 'invoice_issued',
-        data: { firstName: inv.patient.firstName, invoice: inv.number ?? '', amount: formatINR(inv.totalPaise), link: `${env().APP_URL}/portal/invoices` },
+        data: { firstName: inv.patient.firstName, invoice: inv.number ?? '', amount: formatINR(inv.totalPaise), link: `${env().APP_URL}/portal` },
         recipients: { email: inv.patient.email },
         optIns: { email: inv.patient.emailOptIn },
         patientId: inv.patientId,
@@ -127,39 +127,22 @@ export class NotificationsListener {
     });
   }
 
+  /**
+   * Prescriptions and clinical files are kept within the clinic (the patient portal no
+   * longer shows them), so no "ready in your portal" message is sent to the patient.
+   */
   @OnEvent(Events.PrescriptionIssued, { async: true })
-  onPrescription(p: { prescriptionId: string; patientId: string; doctorName: string }) {
-    return this.safe('prescription', async () => {
-      const patient = await this.prisma.patient.findUnique({ where: { id: p.patientId } });
-      if (!patient) return;
-      await this.notifications.dispatch({
-        template: 'prescription_issued',
-        data: { firstName: patient.firstName, doctor: p.doctorName, link: `${env().APP_URL}/portal/prescriptions` },
-        recipients: { email: patient.email },
-        optIns: { email: patient.emailOptIn },
-        patientId: patient.id,
-        dedupeKey: `rx:${p.prescriptionId}`,
-      });
-    });
+  onPrescription(_p: { prescriptionId: string; patientId: string; doctorName: string }) {
+    return undefined;
   }
 
+  /**
+   * Prescriptions and clinical files are kept within the clinic (the patient portal no
+   * longer shows them), so no "ready in your portal" message is sent to the patient.
+   */
   @OnEvent(Events.ReportShared, { async: true })
-  onReport(p: { fileId: string; patientId: string }) {
-    return this.safe('report', async () => {
-      const [patient, file] = await Promise.all([
-        this.prisma.patient.findUnique({ where: { id: p.patientId } }),
-        this.prisma.medicalFile.findUnique({ where: { id: p.fileId } }),
-      ]);
-      if (!patient || !file) return;
-      await this.notifications.dispatch({
-        template: 'report_shared',
-        data: { firstName: patient.firstName, kind: file.kind === 'XRAY' ? 'X-ray' : 'report', link: `${env().APP_URL}/portal/records` },
-        recipients: { email: patient.email },
-        optIns: { email: patient.emailOptIn },
-        patientId: patient.id,
-        dedupeKey: `report:${file.id}`,
-      });
-    });
+  onReport(_p: { fileId: string; patientId: string }) {
+    return undefined;
   }
 
   @OnEvent(Events.AppointmentCancelled, { async: true })

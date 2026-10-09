@@ -67,10 +67,11 @@ REDIS_URL=
 | `DATABASE_URL` | yes | Pooled connection. Used at runtime. |
 | `DIRECT_URL` | yes for hosted DBs | Direct connection. Used by `prisma migrate`. |
 | `JWT_ACCESS_SECRET`, `JWT_MFA_SECRET` | yes | ≥ 32 random characters each (pre-generated in `.env`). |
-| `FIELD_ENCRYPTION_KEY` | yes | 32-byte base64 key for encrypted fields such as MFA secrets (pre-generated). **Back it up**: losing it makes encrypted data unreadable. |
+| `FIELD_ENCRYPTION_KEY` | yes | 32-byte base64 key (pre-generated). It also encrypts patient files stored on disk. **Back it up**: losing it makes encrypted data and files unreadable. |
 | `APP_URL` | yes | Portal URL used in emails and links (`http://localhost:3000`). |
 | `WEBSITE_URL` | no | Public website, used for "book again" links (`http://localhost:3001`). |
 | `CORS_ORIGINS` | yes | Comma-separated origins allowed to call the API (`http://localhost:3000`). |
+| `STORAGE_DRIVER` / `STORAGE_DIR` | no | Where patient files go. `local` (default) = encrypted files in `storage/files`; `s3` = AWS S3 or Supabase Storage. |
 | `EMAIL_PROVIDER` | yes | `console` in development. Invitation and reset links are then printed by the API and shown to the inviting admin. Use `ses`/`smtp` in production. |
 | `REDIS_URL` | prod only | e.g. Upstash `rediss://…`. |
 | `WHATSAPP_*`, `MSG91_*`, `RAZORPAY_*`, `S3_*`, `ANTHROPIC_API_KEY` | no | Leave blank until you have the accounts (see §9). |
@@ -85,7 +86,7 @@ Run these from the repository root (`aesthetiq-foundation`) in PowerShell or Win
 npm install
 npm run db:generate      # Prisma client
 npm run db:migrate       # prisma migrate deploy: applies pending migrations, never resets data
-npm run db:status        # should list 4 migrations, "Database schema is up to date"
+npm run db:status        # should list 6 migrations, "Database schema is up to date"
 npm run db:seed          # services catalogue, consent templates, default opening hours, holidays
 ```
 
@@ -120,12 +121,14 @@ npm run dev:site         # public website on http://localhost:3001
 npm run dev:worker       # background worker (only when REDIS_URL is set)
 ```
 
-Check the API: open http://localhost:4000/api/v1/health/ready. You should see `"status":"ok"`, the Postgres version, `"migrations":{"applied":4,"failed":0}` and the Redis mode. If the database is unreachable, the API log explains why (wrong password, host unreachable, SSL required, database missing) with the password masked.
+Check the API: open http://localhost:4000/api/v1/health/ready. You should see `"status":"ok"`, the Postgres version, `"migrations":{"applied":6,"failed":0}` and the Redis mode. If the database is unreachable, the API log explains why (wrong password, host unreachable, SSL required, database missing) with the password masked.
 
 ## 7. First sign-in
 
 1. Open http://localhost:3000. The root page is the sign-in page.
-2. Sign in with the administrator you created. Staff accounts must enrol in two-factor authentication, so you are taken to **Security** to scan the QR code with Google Authenticator, Microsoft Authenticator or 1Password. **Save the recovery codes.**
+2. Sign in with the administrator you created. Staff sign in with **password + a 6-digit code** sent to their email (and by SMS once an SMS provider is configured). The code expires in 10 minutes, works once, and a new one can be requested after 30 seconds.
+   - **Development without an email provider** (`EMAIL_PROVIDER=console`): the code is printed in the **API terminal** (the one running `npm run dev:api`), on a line starting `[DEV ONLY …] Sign-in code for …`. This never happens in production.
+   - **Production / real use:** set an email provider so codes arrive by email. Easiest is SMTP, e.g. Gmail with an *App password*: `EMAIL_PROVIDER=smtp`, `SMTP_URL=smtps://you%40gmail.com:APP-PASSWORD@smtp.gmail.com:465`, `EMAIL_FROM=you@gmail.com`. In production the API refuses to sign staff in if no code can be delivered.
 3. Under **Staff → Invite staff**, add your team (roles: Clinic Admin, Doctor, Receptionist, Nurse, Finance). For doctors, enter the specialisation, registration number and services; default hours are Mon–Sat 10:00–18:00 with a 13:00–14:00 break, editable via **Hours**. With `EMAIL_PROVIDER=console`, the set-password link is shown once in the dialog; share it privately. It expires in 72 hours.
 4. Patients create their own portal account at http://localhost:3000/register, or reception registers them under **Patients → Register patient**. Each patient receives a backend-generated ID: `AF-YYYY-NNNNNN`.
 
@@ -136,7 +139,7 @@ After sign-in, each role lands on its own home: patients on `/portal`, staff on 
 `apps/api/scripts/verify-e2e.mjs` exercises the running API against the real database with 65 checks: patients, IDs, appointment conflicts, RBAC, billing, dashboard, audit chain and rate limiting. It creates records labelled **E2E** (`@e2e.test` emails, `+91 99990…` numbers), so run it against a development database or branch, **not one holding real patients**. Neon makes this easy: create a *branch* of the database and point `.env` at it.
 
 ```powershell
-$env:E2E_ADMIN_EMAIL="you@clinic.com"; $env:E2E_ADMIN_PASSWORD="…"; $env:E2E_ADMIN_TOTP_SECRET="…"   # TOTP secret only if MFA is already enabled
+$env:E2E_ADMIN_EMAIL="you@clinic.com"; $env:E2E_ADMIN_PASSWORD="…"; $env:E2E_OTP_LOG="C:\path	opi.log"   # API output redirected to a file, so the script can read dev sign-in codes
 npm run verify:e2e
 ```
 
@@ -165,5 +168,17 @@ npm run verify:e2e
 | Supabase: migrations stall on port 6543 | `DIRECT_URL` must use port **5432** (session mode); transaction mode can't run migrations. |
 | Supabase project paused | Free projects pause after a week of inactivity. Restore it from the dashboard. |
 | Migrations hang or fail on the pooled URL | `DIRECT_URL` must be the direct (non-pooler) string. |
-| `A Super Admin already exists` | Sign in and invite staff from **Staff**. To recover a lost admin login, use the password reset link (email) or ask another Super Admin to reset MFA. |
+| `A Super Admin already exists` | Sign in and invite staff from **Staff**. To recover a lost admin login, use the password reset link (email) or ask another Super Admin to send a new invite. |
 | Sign-in page keeps reloading | The API isn't running, or `CORS_ORIGINS`/`APP_URL` don't match the portal URL. |
+
+## 11. Who can do what (summary)
+
+| | Super Admin | Clinic Admin | Doctor | Nurse | Receptionist | Finance | Patient |
+|---|---|---|---|---|---|---|---|
+| Upload X-rays, lab reports, records, photos | ✓ | — | ✓ | ✓ | — | — | — |
+| View / download those files | ✓ | — | ✓ | — | — | — | — |
+| Book appointments | ✓ | ✓ | ✓ own diary | — | ✓ | — | request a visit |
+| Approve / reschedule | ✓ | ✓ | ✓ own diary | — | ✓ | — | own visits |
+| Patient portal | — | — | — | — | — | — | visits, requests, consent forms, profile |
+
+Every file upload, view and download is written to the audit log. Patients can still request a full export of their data from **Profile & privacy** (a legal right under India's DPDP Act).

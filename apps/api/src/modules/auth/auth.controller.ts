@@ -4,7 +4,6 @@ import { Throttle } from '@nestjs/throttler';
 import {
   forgotPasswordSchema,
   loginSchema,
-  mfaEnableSchema,
   mfaVerifySchema,
   registerPatientSchema,
   resetPasswordSchema,
@@ -12,7 +11,7 @@ import {
   type RegisterPatientInput,
 } from '@aesthetiq/shared';
 import type { Request, Response } from 'express';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { AuthUser, RequestMeta } from '../../common/auth-user';
 import { AllowMfaPending, CurrentUser, Public, ReqMeta } from '../../common/decorators';
 import { ZodPipe } from '../../common/zod.pipe';
@@ -20,6 +19,7 @@ import { env, isProd } from '../../config/env';
 import { AuthService, type SessionResult } from './auth.service';
 import { TokenService } from './token.service';
 
+const otpResendSchema = z.object({ mfaToken: z.string().min(20).max(2000) });
 const REFRESH_COOKIE = 'af_rt';
 const COOKIE_PATH = '/api/v1/auth';
 
@@ -72,6 +72,15 @@ export class AuthController {
     return this.respond(res, await this.auth.verifyMfa(body.mfaToken, body.code, meta));
   }
 
+  /** Send a fresh sign-in code for the same attempt (30-second cooldown). */
+  @Post('otp/resend')
+  @Public()
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
+  resendOtp(@Body(new ZodPipe(otpResendSchema)) body: z.infer<typeof otpResendSchema>, @ReqMeta() meta: RequestMeta) {
+    return this.auth.resendOtp(body.mfaToken, meta);
+  }
+
   @Post('register')
   @Public()
   @Throttle({ default: { limit: 5, ttl: 3_600_000 } })
@@ -108,25 +117,6 @@ export class AuthController {
   @AllowMfaPending()
   me(@CurrentUser() user: AuthUser) {
     return this.auth.me(user.id);
-  }
-
-  @Post('mfa/setup')
-  @ApiBearerAuth()
-  @AllowMfaPending()
-  setupMfa(@CurrentUser() user: AuthUser) {
-    return this.auth.beginMfaSetup(user);
-  }
-
-  @Post('mfa/enable')
-  @ApiBearerAuth()
-  @AllowMfaPending()
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  enableMfa(
-    @CurrentUser() user: AuthUser,
-    @Body(new ZodPipe(mfaEnableSchema)) body: z.infer<typeof mfaEnableSchema>,
-    @ReqMeta() meta: RequestMeta,
-  ) {
-    return this.auth.enableMfa(user, body.code, meta);
   }
 
   @Post('password/forgot')

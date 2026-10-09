@@ -81,7 +81,7 @@ async function main() {
       entityId: user.id,
       metadata: { via: 'cli' },
     });
-    console.log(`\nSuper Admin ${email} created. Sign in at the portal; you'll be asked to set up two-factor authentication.`);
+    console.log(`\nSuper Admin ${email} created. Sign in at the portal; a one-time sign-in code will be sent to this email.`);
   } catch (err) {
     console.error(`\nNot created: ${err instanceof Error ? err.message : String(err)}`);
     process.exitCode = 1;

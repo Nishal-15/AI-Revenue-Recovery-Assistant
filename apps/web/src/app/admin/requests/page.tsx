@@ -1,6 +1,6 @@
 'use client';
 
-import { can, DAY_PERIOD_LABELS } from '@aesthetiq/shared';
+import { can, DAY_PERIOD_LABELS, doctorName } from '@aesthetiq/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { CalendarCheck, Send, XCircle } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
@@ -77,7 +77,7 @@ function RequestsInner() {
                   {r.service.name} · <strong>{dayLong(r.date)}</strong> · {periodText(r)}
                 </p>
                 <p className="text-xs text-ink-400">
-                  {r.doctor ? `Asked for ${r.doctor.title} ${r.doctor.displayName}` : 'Any doctor'} · {r.patient?.phone} · requested {fmtDateTime(r.createdAt)} · {r.reference}
+                  {r.doctor ? `Asked for ${doctorName(r.doctor)}` : 'Any doctor'} · {r.patient?.phone} · requested {fmtDateTime(r.createdAt)} · {r.reference}
                 </p>
                 {r.patientNotes && <p className="mt-2 rounded-lg bg-porcelain-100 px-3 py-2 text-sm whitespace-pre-line text-ink-700">{r.patientNotes}</p>}
                 {r.status === 'ALTERNATIVES_OFFERED' && (
@@ -85,7 +85,7 @@ function RequestsInner() {
                 )}
                 {r.status === 'SCHEDULED' && r.appointment && (
                   <p className="mt-2 text-sm text-[#006300]">
-                    Confirmed for {fmtDateTime(r.appointment.startsAt)} with {r.appointment.doctor.title} {r.appointment.doctor.displayName} · {r.appointment.reference}
+                    Confirmed for {fmtDateTime(r.appointment.startsAt)} with {doctorName(r.appointment.doctor)} · {r.appointment.reference}
                   </p>
                 )}
                 {r.status === 'DECLINED' && r.clinicMessage && <p className="mt-2 text-sm text-ink-500">Reason: {r.clinicMessage}</p>}
@@ -147,7 +147,7 @@ function RespondDialog({ request: r, onClose }: { request: VisitRequestDTO; onCl
       <DialogContent
         className="max-w-2xl"
         title={`${r.patient?.firstName} ${r.patient?.lastName} · ${r.service.name}`}
-        description={`Asked for ${dayLong(r.date)}, ${periodText(r).toLowerCase()}${r.doctor ? ` with ${r.doctor.title} ${r.doctor.displayName}` : ''}.`}
+        description={`Asked for ${dayLong(r.date)}, ${periodText(r).toLowerCase()}${r.doctor ? ` with ${doctorName(r.doctor)}` : ''}.`}
       >
         {q.isLoading && <Skeleton className="h-48" />}
         {q.error && <p className="text-sm text-danger">{q.error.message}</p>}

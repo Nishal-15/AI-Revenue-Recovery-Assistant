@@ -1,6 +1,6 @@
 'use client';
 
-import { can, localDateISO } from '@aesthetiq/shared';
+import { can, doctorName, localDateISO } from '@aesthetiq/shared';
 import { CalendarPlus, MessageSquareText, Video } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -89,7 +89,7 @@ function AppointmentsInner() {
                 <span className="text-xs font-normal text-ink-400">{a.patient?.patientCode}</span>
               </p>
               <p className="text-sm text-ink-500">
-                {a.service.name} · {a.doctor.title} {a.doctor.displayName}
+                {a.service.name} · {doctorName(a.doctor)}
                 {a.mode === 'VIRTUAL' && (
                   <span className="ml-2 inline-flex items-center gap-1 text-xs text-mist-700">
                     <Video className="size-3" /> Virtual

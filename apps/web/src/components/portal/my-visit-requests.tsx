@@ -1,6 +1,6 @@
 'use client';
 
-import { DAY_PERIOD_LABELS } from '@aesthetiq/shared';
+import { DAY_PERIOD_LABELS, doctorName } from '@aesthetiq/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { CalendarCheck, Clock } from 'lucide-react';
 import { useState } from 'react';
@@ -55,7 +55,7 @@ export function MyVisitRequests() {
                 <p className="font-medium text-ink-900">{r.service.name}</p>
                 <p className="text-sm text-ink-500">
                   Requested: {dayText(r)}
-                  {r.doctor ? ` · ${r.doctor.title} ${r.doctor.displayName}` : ''}
+                  {r.doctor ? ` · ${doctorName(r.doctor)}` : ''}
                 </p>
                 <p className="font-mono text-xs text-ink-400">{r.reference}</p>
               </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import { localDateISO } from '@aesthetiq/shared';
+import { doctorName, localDateISO } from '@aesthetiq/shared';
 import { Card, CardContent, CardHeader, CardTitle, EmptyState, Skeleton } from '@/components/ui/primitives';
 import { Badge } from '@/components/ui/primitives';
 import { useApiQuery } from '@/lib/api/hooks';
@@ -42,7 +42,7 @@ export function TodayBoard() {
                     {a.patient?.firstName} {a.patient?.lastName} <span className="text-xs text-ink-400">{a.patient?.patientCode}</span>
                   </p>
                   <p className="text-xs text-ink-500">
-                    {a.service.name} · {a.doctor.title} {a.doctor.displayName}
+                    {a.service.name} · {doctorName(a.doctor)}
                   </p>
                 </div>
                 <Badge tone={statusTone(a.status)}>{titleCase(a.status)}</Badge>

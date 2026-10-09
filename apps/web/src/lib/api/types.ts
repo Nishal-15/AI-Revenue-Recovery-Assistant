@@ -19,7 +19,15 @@ export interface SessionPayload {
   user: PublicUser;
 }
 
-export type LoginResult = SessionPayload | { mfaRequired: true; mfaToken: string };
+/** Staff get a one-time sign-in code by email/SMS before a session is issued. */
+export interface OtpChallenge {
+  mfaRequired: true;
+  method: 'otp';
+  mfaToken: string;
+  sentTo: string[];
+  expiresInSeconds: number;
+}
+export type LoginResult = SessionPayload | OtpChallenge;
 
 export interface ServiceDTO {
   id: string;
@@ -228,4 +236,15 @@ export interface VisitOptionsDTO {
   request: VisitRequestDTO;
   sameDay: VisitOptionDTO[];
   suggested: VisitOptionDTO[];
+}
+
+export interface PatientFileDTO {
+  id: string;
+  kind: 'XRAY' | 'INTRAORAL_PHOTO' | 'REPORT' | 'PRESCRIPTION' | 'CONSENT' | 'OTHER';
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  scanStatus: string;
+  description?: string | null;
+  createdAt: string;
 }

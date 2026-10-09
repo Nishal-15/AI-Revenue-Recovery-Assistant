@@ -242,6 +242,8 @@ export class AppointmentsService {
       throw new ForbiddenException(`Changes within ${PATIENT_CHANGE_CUTOFF_HOURS} hours need a call to the clinic`);
     }
     const doctorId = input.doctorId ?? appt.doctorId;
+    this.assertOwnDiary(actor, appt.doctorId);
+    this.assertOwnDiary(actor, doctorId);
     const start = new Date(input.start);
     const end = new Date(start.getTime() + appt.service.durationMinutes * 60_000);
     const date = localDateISO(start, env().CLINIC_TIMEZONE);

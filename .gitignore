@@ -15,3 +15,6 @@ infra/terraform/**/.terraform/
 infra/terraform/**/*.tfstate*
 infra/terraform/**/*.tfvars
 !infra/terraform/**/example.tfvars
+
+# Encrypted patient files (STORAGE_DRIVER=local) — never commit
+/storage/

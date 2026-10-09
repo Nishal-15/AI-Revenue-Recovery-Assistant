@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarDays, CalendarPlus, ClipboardList, FileHeart, FileSignature, Home, LogOut, Pill, Receipt, UserRound } from 'lucide-react';
+import { CalendarDays, CalendarPlus, FileSignature, Home, LogOut, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -17,10 +17,6 @@ const NAV = [
   { href: '/portal', label: 'Overview', Icon: Home },
   { href: '/portal/book', label: 'Request a visit', Icon: CalendarPlus },
   { href: '/portal/appointments', label: 'Appointments', Icon: CalendarDays },
-  { href: '/portal/treatment-plans', label: 'Treatment plans', Icon: ClipboardList },
-  { href: '/portal/prescriptions', label: 'Prescriptions', Icon: Pill },
-  { href: '/portal/records', label: 'X-rays & records', Icon: FileHeart },
-  { href: '/portal/invoices', label: 'Invoices & payments', Icon: Receipt },
   { href: '/portal/consents', label: 'Consent forms', Icon: FileSignature },
   { href: '/portal/profile', label: 'Profile & privacy', Icon: UserRound },
 ];

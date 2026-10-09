@@ -7,16 +7,19 @@
  * dedicated schema — not against live patient data.
  *
  *   API_URL=http://localhost:4000/api/v1 \
- *   E2E_ADMIN_EMAIL=… E2E_ADMIN_PASSWORD=… [E2E_ADMIN_TOTP_SECRET=…] \
+ *   E2E_ADMIN_EMAIL=… E2E_ADMIN_PASSWORD=… E2E_OTP_LOG=<API log file> \
  *   [DATABASE_URL=…  # enables the direct database checks] \
+ *   [E2E_STORAGE_DIR=… # checks patient files are encrypted on disk (STORAGE_DRIVER=local)] \
  *   node scripts/verify-e2e.mjs
  *
- * The admin must be a SUPER_ADMIN. If they have not enrolled in MFA yet, the script
- * enrols them and prints nothing secret; if they have, supply E2E_ADMIN_TOTP_SECRET.
- * Requires EMAIL_PROVIDER=console on the API (invite links are returned to the admin).
+ * The admin must be a SUPER_ADMIN. Staff sign in with a one-time code; in development
+ * (EMAIL_PROVIDER=console, no SMS) the API prints the code to its log, which this script
+ * reads from E2E_OTP_LOG. Invite links are returned to the admin in console mode.
  * Exit code is non-zero if any check fails.
  */
-import { createHmac, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 
 const API = (process.env.API_URL ?? 'http://localhost:4000/api/v1').replace(/\/$/, '');
 const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL;
@@ -48,46 +51,49 @@ async function call(method, path, { token, body } = {}) {
   return { status: res.status, data };
 }
 
-// RFC 6238 TOTP (same algorithm as the API) so the script can complete MFA.
-function base32Decode(s) {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let bits = 0, value = 0;
-  const out = [];
-  for (const c of s.replace(/=+$/, '').toUpperCase()) {
-    value = (value << 5) | alphabet.indexOf(c);
-    bits += 5;
-    if (bits >= 8) {
-      out.push((value >>> (bits - 8)) & 0xff);
-      bits -= 8;
-    }
+const OTP_LOG = process.env.E2E_OTP_LOG;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const logSize = () => (OTP_LOG ? statSync(OTP_LOG).size : 0);
+/** Development only: the API prints the sign-in code to its log when no email/SMS provider is configured. */
+async function codeAfter(offset) {
+  if (!OTP_LOG) throw new Error('Set E2E_OTP_LOG to the API log file to read sign-in codes');
+  for (let i = 0; i < 50; i++) {
+    const tail = readFileSync(OTP_LOG, 'utf8').slice(offset);
+    const all = [...tail.matchAll(/Sign-in code for [^:]+: (\d{6})/g)];
+    if (all.length) return all[all.length - 1][1];
+    await sleep(200);
   }
-  return Buffer.from(out);
-}
-function totp(secret, at = Date.now()) {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30000)));
-  const mac = createHmac('sha1', base32Decode(secret)).update(counter).digest();
-  const o = mac[mac.length - 1] & 0xf;
-  const bin = ((mac[o] & 0x7f) << 24) | (mac[o + 1] << 16) | (mac[o + 2] << 8) | mac[o + 3];
-  return String(bin % 1_000_000).padStart(6, '0');
+  throw new Error('No sign-in code appeared in the API log');
 }
 
-/** Sign in; completes MFA enrolment or verification as needed. Returns a fully-authenticated token. */
-async function signIn(email, password, totpSecret) {
+/** Staff sign-in: password, then the one-time code. Returns a fully-authenticated token. */
+async function signIn(email, password) {
+  const offset = logSize();
   const r = await call('POST', '/auth/login', { body: { email, password } });
   if (r.status !== 200 && r.status !== 201) throw new Error(`login ${email} → ${r.status} ${JSON.stringify(r.data)}`);
-  if (r.data.mfaRequired) {
-    if (!totpSecret) throw new Error(`${email} has MFA enabled; provide its TOTP secret`);
-    const v = await call('POST', '/auth/mfa/verify', { body: { mfaToken: r.data.mfaToken, code: totp(totpSecret) } });
-    if (!v.data?.accessToken) throw new Error(`mfa verify failed ${v.status}`);
-    return { token: v.data.accessToken, user: v.data.user };
-  }
-  return { token: r.data.accessToken, user: r.data.user, enrolmentRequired: !!r.data.user?.mfaEnrollmentRequired };
+  if (!r.data.mfaRequired) return { token: r.data.accessToken, user: r.data.user };
+  const v = await call('POST', '/auth/mfa/verify', { body: { mfaToken: r.data.mfaToken, code: await codeAfter(offset) } });
+  if (!v.data?.accessToken) throw new Error(`code verify failed ${v.status} ${JSON.stringify(v.data)}`);
+  return { token: v.data.accessToken, user: v.data.user };
 }
-async function enrolMfa(token) {
-  const s = await call('POST', '/auth/mfa/setup', { token });
-  const e = await call('POST', '/auth/mfa/enable', { token, body: { code: totp(s.data.secret) } });
-  return { token: e.data?.accessToken, secret: s.data.secret, status: e.status };
+
+async function upload(token, fields, bytes, name, type) {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
+  form.append('file', new Blob([bytes], { type }), name);
+  const res = await fetch(`${API}/files`, { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: form });
+  const text = await res.text();
+  let data = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = text;
+  }
+  return { status: res.status, data };
+}
+async function raw(token, p) {
+  const res = await fetch(`${API}${p}`, { headers: { authorization: `Bearer ${token}` } });
+  return { status: res.status, headers: res.headers, body: Buffer.from(await res.arrayBuffer()) };
 }
 
 const tag = randomBytes(3).toString('hex');
@@ -102,18 +108,18 @@ async function main() {
   check('Health: database reachable', health.status === 200 && health.data?.database?.ok, `postgres ${health.data?.database?.postgres}, latency ${health.data?.database?.latencyMs}ms`);
   check('Health: migrations applied, none failed', health.data?.database?.migrations?.applied >= 5 && health.data?.database?.migrations?.failed === 0, JSON.stringify(health.data?.database?.migrations));
 
-  // ── 1. Authentication, MFA enforcement ───────────────────────────────────
-  const bad = await call('POST', '/auth/login', { body: { email: ADMIN_EMAIL, password: 'definitely-wrong-password-1A' } });
-  check('Auth: wrong password rejected (401)', bad.status === 401);
-
-  let admin = await signIn(ADMIN_EMAIL, ADMIN_PASSWORD, process.env.E2E_ADMIN_TOTP_SECRET);
-  if (admin.enrolmentRequired) {
-    const blocked = await call('GET', '/patients', { token: admin.token });
-    check('Auth: staff without MFA cannot open patient data (403)', blocked.status === 403, blocked.data?.message);
-    const enrolled = await enrolMfa(admin.token);
-    check('Auth: MFA enrolment with a valid TOTP code', !!enrolled.token, `status ${enrolled.status}`);
-    admin = { token: enrolled.token };
-  }
+  // ── 1. Authentication: password + one-time sign-in code for staff ──────
+  const before = logSize();
+  const pwOnly = await call('POST', '/auth/login', { body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  check('Auth: staff password alone gives no session — a sign-in code is required', pwOnly.status === 200 && pwOnly.data?.mfaRequired === true && pwOnly.data?.method === 'otp' && !pwOnly.data?.accessToken, `sent to: ${pwOnly.data?.sentTo?.join(', ')}`);
+  const wrongCode = await call('POST', '/auth/mfa/verify', { body: { mfaToken: pwOnly.data?.mfaToken, code: '000000' } });
+  check('Auth: wrong sign-in code rejected (401)', wrongCode.status === 401, wrongCode.data?.message);
+  const code = await codeAfter(before);
+  const good = await call('POST', '/auth/mfa/verify', { body: { mfaToken: pwOnly.data?.mfaToken, code } });
+  check('Auth: correct sign-in code opens a session', !!good.data?.accessToken, `status ${good.status}`);
+  const replay = await call('POST', '/auth/mfa/verify', { body: { mfaToken: pwOnly.data?.mfaToken, code } });
+  check('Auth: a sign-in code works only once', replay.status === 401, `status ${replay.status}`);
+  let admin = { token: good.data?.accessToken };
   const noToken = await call('GET', '/patients');
   check('Auth: protected route without token rejected (401)', noToken.status === 401);
 
@@ -171,10 +177,8 @@ async function main() {
     check('Staff: invitee sets password via one-time link', reset.status >= 200 && reset.status < 300, `status ${reset.status}`);
     const reuse = await call('POST', '/auth/password/reset', { body: { token, password: strongPassword() } });
     check('Staff: invite link cannot be reused', reuse.status >= 400);
-    const r = await signIn(`reception.${tag}@e2e.test`, recPw);
-    const enrolled = await enrolMfa(r.token);
-    reception = enrolled.token;
-    check('Staff: receptionist signs in and enrols MFA', !!reception);
+    reception = (await signIn(`reception.${tag}@e2e.test`, recPw)).token;
+    check('Staff: receptionist signs in with password + emailed code', !!reception);
   }
 
   // ── 4. Role-based access control ─────────────────────────────────────────
@@ -242,6 +246,8 @@ async function main() {
     }
   }
 
+  let doctorToken;
+  let doctor2Id;
   // ── 5b. Visit requests (day + part of day → clinic confirms / offers alternatives) ─
   const docId = inviteDoc.data?.doctor?.id;
   if (patientToken && docId) {
@@ -323,8 +329,8 @@ async function main() {
       await call('PUT', `/scheduling/doctors/${doc2Id}/windows`, { token: admin.token, body: { windows: fullWeek } });
       const docPw = strongPassword();
       await call('POST', '/auth/password/reset', { body: { token: new URL(inviteDoc.data.setupLink).searchParams.get('token'), password: docPw } });
-      const d = await signIn(`doctor.${tag}@e2e.test`, docPw);
-      const doctorToken = (await enrolMfa(d.token)).token;
+      doctorToken = (await signIn(`doctor.${tag}@e2e.test`, docPw)).token;
+      doctor2Id = doc2Id;
       const r4 = await req(keys[3] ?? keys[0], { doctorId: doc2Id });
       const forbidden = await call('GET', `/visit-requests/${r4.data?.id}/options`, { token: doctorToken });
       check("RBAC: a doctor cannot handle another doctor's request (403)", forbidden.status === 403, `status ${forbidden.status}`);
@@ -342,6 +348,79 @@ async function main() {
     const msgs = (await call('GET', '/notifications?take=200', { token: admin.token })).data ?? [];
     const tpl = new Set(msgs.map((n) => n.template));
     check('Visit requests: polite automated messages recorded (received, alternatives, declined, confirmed)', ['visit_request_received', 'visit_request_alternatives', 'visit_request_declined', 'appointment_confirmed'].every((t) => tpl.has(t)), [...tpl].filter((t) => t.startsWith('visit') || t === 'appointment_confirmed').join(', '));
+  }
+
+  // ── 5c. Patient files: upload by admin/doctor/nurse; view by admin/doctor only ─
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('E2E-PNG-PAYLOAD-' + tag)]);
+  const pdf = Buffer.from(`%PDF-1.4\n% E2E lab report ${tag}\n%%EOF\n`);
+  const nurseInvite = await call('POST', '/staff', { token: admin.token, body: { firstName: 'E2E', lastName: `Nurse ${tag}`, email: `nurse.${tag}@e2e.test`, role: 'NURSE' } });
+  let nurse;
+  if (nurseInvite.data?.setupLink) {
+    const nursePw = strongPassword();
+    await call('POST', '/auth/password/reset', { body: { token: new URL(nurseInvite.data.setupLink).searchParams.get('token'), password: nursePw } });
+    nurse = (await signIn(`nurse.${tag}@e2e.test`, nursePw)).token;
+  }
+  check('Files: nurse signs in', !!nurse);
+  if (nurse) {
+    const up = await upload(nurse, { patientId: pA.data.id, kind: 'XRAY', description: 'E2E OPG' }, png, 'opg.png', 'image/png');
+    check('Files: nurse uploads an X-ray', up.status === 201 && up.data?.id, `status ${up.status} ${up.data?.message ?? ''}`);
+    check('Files: upload response is a receipt only (no link or content)', up.data && !('url' in up.data) && !('s3Key' in up.data));
+    const nurseList = await call('GET', `/files?patientId=${pA.data.id}`, { token: nurse });
+    check('Files: nurse cannot list patient files (403)', nurseList.status === 403);
+    const nurseOpen = await raw(nurse, `/files/${up.data?.id}/content`);
+    check('Files: nurse cannot open or download a file (403)', nurseOpen.status === 403);
+    const nurseTimeline = await call('GET', `/patients/${pA.data.id}/timeline`, { token: nurse });
+    check("Files: nurse's view of the record shows no files", nurseTimeline.status === 200 && Array.isArray(nurseTimeline.data?.files) && nurseTimeline.data.files.length === 0);
+
+    const upPdf = await upload(admin.token, { patientId: pA.data.id, kind: 'REPORT' }, pdf, 'cbc.pdf', 'application/pdf');
+    check('Files: Super Admin uploads a lab report (PDF)', upPdf.status === 201);
+    const fake = await upload(admin.token, { patientId: pA.data.id, kind: 'XRAY' }, Buffer.from('not really an image'), 'x.png', 'image/png');
+    check('Files: a non-image disguised as .png is rejected (400)', fake.status === 400, fake.data?.message);
+    if (reception) check('Files: receptionist cannot upload (403)', (await upload(reception, { patientId: pA.data.id, kind: 'XRAY' }, png, 'r.png', 'image/png')).status === 403);
+    if (patientToken) {
+      check('Files: patient cannot upload (403)', (await upload(patientToken, { patientId: pA.data.id, kind: 'XRAY' }, png, 'p.png', 'image/png')).status === 403);
+      check('Files: patient cannot list files (403)', (await call('GET', `/files?patientId=${reg.data.user.patientId}`, { token: patientToken })).status === 403);
+    }
+
+    const adminList = await call('GET', `/files?patientId=${pA.data.id}`, { token: admin.token });
+    check('Files: Super Admin sees both files', adminList.status === 200 && [up.data?.id, upPdf.data?.id].every((id) => adminList.data?.some?.((f) => f.id === id)));
+    const view = await raw(admin.token, `/files/${up.data?.id}/content`);
+    check('Files: Super Admin opens the X-ray — same bytes back', view.status === 200 && view.body.equals(png) && view.headers.get('content-type') === 'image/png');
+    const dl = await raw(admin.token, `/files/${upPdf.data?.id}/content?download=1`);
+    check('Files: download is sent as an attachment, never cached', dl.status === 200 && /^attachment/.test(dl.headers.get('content-disposition') ?? '') && /no-store/.test(dl.headers.get('cache-control') ?? ''));
+    if (doctorToken) {
+      const docView = await raw(doctorToken, `/files/${upPdf.data?.id}/content`);
+      check('Files: doctor opens the lab report', docView.status === 200 && docView.body.equals(pdf));
+    }
+    if (process.env.E2E_STORAGE_DIR) {
+      const dir = path.join(process.env.E2E_STORAGE_DIR, 'patients', pA.data.id, 'xray');
+      const onDisk = readdirSync(dir).map((f) => readFileSync(path.join(dir, f)));
+      const enc = onDisk.length > 0 && onDisk.every((b) => b.subarray(0, 4).toString() === 'AQF1' && !b.includes(Buffer.from('E2E-PNG-PAYLOAD')));
+      check('Files: stored encrypted on disk (no readable content)', enc, `${onDisk.length} file(s)`);
+    }
+  }
+
+  // ── 5d. Doctors book in their own diary; patients can't reach removed sections ─
+  if (doctorToken && docId) {
+    const own = await call('GET', `/scheduling/availability?serviceId=${(services.slice(0, 2).find((x) => x.isBookableOnline) ?? services[0]).id}&doctorId=${docId}&from=${today}&days=14`);
+    const slot = own.data?.slots?.[own.data.slots.length - 1];
+    const svcId = (services.slice(0, 2).find((x) => x.isBookableOnline) ?? services[0]).id;
+    const mine = await call('POST', '/appointments/staff', { token: doctorToken, body: { patientId: pA.data.id, serviceId: svcId, doctorId: docId, start: slot?.start, source: 'RECEPTION' } });
+    check('Booking: doctor books into their own diary (confirmed)', mine.status === 201 && mine.data?.status === 'CONFIRMED', `status ${mine.status} ${mine.data?.message ?? ''}`);
+    if (doctor2Id) {
+      const theirs = await call('POST', '/appointments/staff', { token: doctorToken, body: { patientId: pA.data.id, serviceId: svcId, doctorId: doctor2Id, start: slot?.start, source: 'RECEPTION' } });
+      check("Booking: doctor cannot book into another doctor's diary (403)", theirs.status === 403);
+    }
+    const later = own.data?.slots?.[own.data.slots.length - 3];
+    const moved = await call('POST', `/appointments/${mine.data?.id}/reschedule`, { token: doctorToken, body: { start: later?.start } });
+    check('Booking: doctor reschedules their own appointment', moved.status === 201, `status ${moved.status} ${moved.data?.message ?? ''}`);
+  }
+  if (patientToken) {
+    const pid = reg.data.user.patientId;
+    check('Portal: patient cannot read prescriptions (403)', (await call('GET', `/patients/${pid}/prescriptions`, { token: patientToken })).status === 403);
+    check('Portal: patient cannot read invoices (403)', (await call('GET', '/billing/invoices', { token: patientToken })).status === 403);
+    const dash = await call('GET', '/me/dashboard', { token: patientToken });
+    check('Portal: dashboard has no plans, invoices or files', dash.status === 200 && !('activePlans' in dash.data) && !('outstandingPaise' in dash.data) && !('counts' in dash.data));
   }
 
   // ── 6. Billing ───────────────────────────────────────────────────────────
@@ -374,8 +453,10 @@ async function main() {
   check('Notifications: no fake "SENT" without a configured provider', process.env.WHATSAPP_CONFIGURED === 'true' || wa.every((n) => n.status !== 'SENT' && n.status !== 'DELIVERED'), waStatuses);
 
   // ── 9. Audit trail ───────────────────────────────────────────────────────
-  const audit = await call('GET', '/audit?pageSize=50', { token: admin.token });
-  check('Audit: actions are logged', audit.data?.items?.some((a) => a.action === 'patient.create' || a.action?.startsWith('patient')), `${audit.data?.total} entries`);
+  const audit = await call('GET', '/audit?action=patient.create&pageSize=50', { token: admin.token });
+  check('Audit: patient registrations are logged', audit.data?.items?.length >= 9 && audit.data.items.every((a) => a.action === 'patient.create'), `${audit.data?.items?.length} patient.create entries`);
+  const fileAudit = await call('GET', '/audit?action=file.view&pageSize=50', { token: admin.token });
+  check('Audit: every file view is logged', fileAudit.data?.items?.length >= 2, `${fileAudit.data?.items?.length} file.view entries`);
   const verify = await call('GET', '/audit/verify', { token: admin.token });
   check('Audit: hash chain verifies', verify.data?.ok === true, JSON.stringify(verify.data));
 
@@ -411,6 +492,9 @@ async function main() {
   }
 
   // ── 11. Rate limiting (last: it locks this IP out of /auth/login for a minute) ─
+  await sleep(61_000); // let the per-minute login window from the sign-ins above reset
+  const wrongPw = await call('POST', '/auth/login', { body: { email: ADMIN_EMAIL, password: 'definitely-wrong-password-1A' } });
+  check('Auth: wrong password rejected (401)', wrongPw.status === 401);
   let limited = false;
   for (let i = 0; i < 8 && !limited; i++) limited = (await call('POST', '/auth/login', { body: { email: `nobody.${tag}@e2e.test`, password: 'Wrong-password-123' } })).status === 429;
   check('Security: login is rate limited (429)', limited);

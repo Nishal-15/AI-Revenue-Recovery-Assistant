@@ -44,6 +44,8 @@ export class AppointmentsController {
   @RequirePermissions('appointment:create')
   @Audit({ action: 'appointment.create', entityType: 'Appointment' })
   staffBook(@Body(new ZodPipe(staffBookingSchema)) body: z.infer<typeof staffBookingSchema>, @CurrentUser() user: AuthUser) {
+    // Doctors book into their own diary; front desk and admins into any.
+    this.appointments.assertOwnDiary(user, body.doctorId);
     return this.appointments.book({ ...body, consentToContact: true }, user);
   }
 

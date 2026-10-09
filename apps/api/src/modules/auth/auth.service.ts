@@ -5,26 +5,30 @@ import {
   HttpStatus,
   Inject,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { mfaRequiredFor, ROLE_PERMISSIONS, type RegisterPatientInput, type Role } from '@aesthetiq/shared';
 import * as argon2 from 'argon2';
 import type Redis from 'ioredis';
-import { createHash, randomBytes } from 'node:crypto';
-import QRCode from 'qrcode';
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { AuthUser, RequestMeta } from '../../common/auth-user';
-import { decryptField, encryptField } from '../../common/field-encryption';
 import { env } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
 import { REDIS } from '../../redis/redis.module';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { EmailProvider, SmsProvider } from '../notifications/providers';
 import { PatientCodeService } from '../patients/patient-code.service';
 import { TokenService, type TokenSubject } from './token.service';
-import { generateRecoveryCodes, generateTotpSecret, otpauthUrl, verifyTotp } from './totp';
 
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
+const OTP_TTL_SECONDS = 600;
+const OTP_RESEND_SECONDS = 30;
+const OTP_MAX_ATTEMPTS = 5;
+const maskEmail = (e: string) => e.replace(/^(.)(.*)(@.*)$/, (_m, a: string, b: string, c: string) => `${a}${'•'.repeat(Math.min(b.length, 6))}${c}`);
+const maskPhone = (p: string) => `•••• ${p.slice(-4)}`;
 const ARGON = { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 } as const;
 
 export interface SessionResult {
@@ -49,6 +53,7 @@ export interface PublicUser {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   /** Hash of a random secret, verified against for unknown emails so response timing never reveals which emails exist. */
   private readonly dummyHash: Promise<string>;
 
@@ -59,6 +64,8 @@ export class AuthService {
     private readonly notifications: NotificationsService,
     private readonly patientCodes: PatientCodeService,
     @Inject(REDIS) private readonly redis: Redis,
+    private readonly emailProvider: EmailProvider,
+    private readonly smsProvider: SmsProvider,
   ) {
     this.dummyHash = this.hashPassword(randomBytes(16).toString('hex'));
   }
@@ -85,14 +92,15 @@ export class AuthService {
       patientCode: u.patient?.patientCode,
       doctorId: u.doctor?.id,
       mfaEnabled: u.mfaEnabled,
-      mfaEnrollmentRequired: mfaRequiredFor(u.role) && !u.mfaEnabled,
+      // Sign-in codes replace authenticator apps: there is nothing to enrol.
+      mfaEnrollmentRequired: false,
       permissions: [...ROLE_PERMISSIONS[u.role]],
     };
   }
 
   private async issue(userId: string, meta: RequestMeta, mfa: boolean): Promise<SessionResult> {
     const user = await this.loadUser(userId);
-    const { session, refreshToken } = await this.tokens.createSession(user.id, meta);
+    const { session, refreshToken } = await this.tokens.createSession(user.id, meta, undefined, mfa);
     const subject: TokenSubject = { id: user.id, role: user.role, patientId: user.patient?.id, doctorId: user.doctor?.id };
     await this.prisma.user.update({
       where: { id: user.id },
@@ -101,7 +109,7 @@ export class AuthService {
     return { accessToken: this.tokens.signAccess(subject, session.familyId, mfa), refreshToken, user: this.toPublic(user) };
   }
 
-  async login(email: string, password: string, meta: RequestMeta): Promise<SessionResult | { mfaRequired: true; mfaToken: string }> {
+  async login(email: string, password: string, meta: RequestMeta) {
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user) {
       await argon2.verify(await this.dummyHash, password).catch(() => false);
@@ -134,86 +142,105 @@ export class AuthService {
       await this.prisma.user.update({ where: { id: user.id }, data: { passwordHash: await this.hashPassword(password) } });
     }
 
-    if (user.mfaEnabled) {
-      return { mfaRequired: true, mfaToken: this.tokens.signMfaChallenge(user.id) };
+    if (mfaRequiredFor(user.role)) {
+      // Staff: second step is a one-time code sent to their email (and phone, when SMS is configured).
+      return this.startOtp(user, meta);
     }
     await this.audit.record({ actorId: user.id, actorRole: user.role, action: 'auth.login', ip: meta.ip, userAgent: meta.userAgent });
-    // Staff without MFA get a restricted token that only reaches MFA enrolment.
-    return this.issue(user.id, meta, !mfaRequiredFor(user.role));
-  }
-
-  async verifyMfa(mfaToken: string, code: string, meta: RequestMeta): Promise<SessionResult> {
-    const userId = await this.tokens.verifyMfaChallenge(mfaToken);
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    if (!user.mfaEnabled || !user.mfaSecretEnc) throw new UnauthorizedException();
-
-    // Brute-force guard: 5 wrong codes per challenge window.
-    const attemptsKey = `mfa-attempts:${user.id}`;
-    const attempts = await this.redis.incr(attemptsKey);
-    if (attempts === 1) await this.redis.expire(attemptsKey, 300);
-    if (attempts > 5) throw new HttpException({ code: 'MFA_LOCKED', message: 'Too many codes. Sign in again in 5 minutes.' }, HttpStatus.TOO_MANY_REQUESTS);
-
-    let ok = false;
-    if (/^\d{6}$/.test(code)) {
-      const counter = verifyTotp(decryptField(user.mfaSecretEnc), code);
-      // Replay protection: a code is usable once.
-      if (counter !== null) ok = (await this.redis.set(`totp-used:${user.id}:${counter}`, '1', 'EX', 120, 'NX')) === 'OK';
-    } else {
-      const upper = code.toUpperCase();
-      for (const h of user.mfaRecoveryHashes) {
-        if (await argon2.verify(h, upper).catch(() => false)) {
-          ok = true;
-          await this.prisma.user.update({
-            where: { id: user.id },
-            data: { mfaRecoveryHashes: user.mfaRecoveryHashes.filter((x) => x !== h) },
-          });
-          await this.audit.record({ actorId: user.id, actorRole: user.role, action: 'auth.mfa.recovery_code_used', ip: meta.ip });
-          break;
-        }
-      }
-    }
-    if (!ok) {
-      await this.audit.record({ actorId: user.id, actorRole: user.role, action: 'auth.mfa.failed', ip: meta.ip, userAgent: meta.userAgent });
-      throw new UnauthorizedException('That code did not work');
-    }
-    await this.redis.del(attemptsKey);
-    await this.audit.record({ actorId: user.id, actorRole: user.role, action: 'auth.login', metadata: { mfa: true }, ip: meta.ip, userAgent: meta.userAgent });
     return this.issue(user.id, meta, true);
   }
 
-  async beginMfaSetup(actor: AuthUser) {
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: actor.id } });
-    if (user.mfaEnabled) throw new ConflictException('Two-factor authentication is already enabled');
-    const secret = generateTotpSecret();
-    await this.prisma.user.update({ where: { id: user.id }, data: { mfaSecretEnc: encryptField(secret) } });
-    const url = otpauthUrl(secret, user.email, 'aesthetiq foundation');
-    return { otpauthUrl: url, qrDataUrl: await QRCode.toDataURL(url, { margin: 1, width: 240 }), secret };
+  // ── One-time sign-in codes ───────────────────────────────────────────────
+
+  private otpKey(challengeId: string) {
+    return `otp:${challengeId}`;
+  }
+  private otpHash(challengeId: string, code: string) {
+    return createHash('sha256').update(`${challengeId}:${code}`).digest('hex');
   }
 
-  async enableMfa(actor: AuthUser, code: string, meta: RequestMeta) {
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: actor.id } });
-    if (!user.mfaSecretEnc) throw new ConflictException('Start setup first');
-    if (verifyTotp(decryptField(user.mfaSecretEnc), code) === null) throw new UnauthorizedException('That code did not work');
-    const recoveryCodes = generateRecoveryCodes();
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { mfaEnabled: true, mfaRecoveryHashes: await Promise.all(recoveryCodes.map((c) => argon2.hash(c, ARGON))) },
-    });
-    await this.audit.record({ actorId: user.id, actorRole: user.role, action: 'auth.mfa.enabled', ip: meta.ip, userAgent: meta.userAgent });
-    await this.notifications.dispatch({
-      template: 'security_mfa_enabled',
-      recipients: { email: user.email },
-      data: { firstName: user.firstName, when: new Date().toUTCString(), ip: meta.ip ?? 'unknown' },
-      userId: user.id,
-    });
-    // Upgrade the current session to a fully-authenticated token.
-    const subject = await this.loadUser(user.id);
-    const accessToken = this.tokens.signAccess(
-      { id: subject.id, role: subject.role, patientId: subject.patient?.id, doctorId: subject.doctor?.id },
-      actor.sessionId,
-      true,
-    );
-    return { recoveryCodes, accessToken, user: this.toPublic(subject) };
+  /**
+   * Generate a 6-digit code (stored only as a hash, 10 minutes, single use) and send it.
+   * Development without an email provider: the code is printed in the API console,
+   * clearly labelled — never in production.
+   */
+  private async sendOtp(user: { id: string; email: string; phone: string | null; firstName: string; role: Role }, challengeId: string, meta: RequestMeta) {
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    await this.redis.set(this.otpKey(challengeId), JSON.stringify({ uid: user.id, hash: this.otpHash(challengeId, code), attempts: 0 }), 'EX', OTP_TTL_SECONDS);
+
+    const data = { firstName: user.firstName, code, minutes: String(OTP_TTL_SECONDS / 60) };
+    const sentTo: string[] = [];
+    const attempts: Promise<void>[] = [
+      this.emailProvider.send(user.email, 'login_code', data).then((r) => {
+        if (!r.skipped) sentTo.push(maskEmail(user.email));
+      }),
+    ];
+    if (user.phone) {
+      attempts.push(
+        this.smsProvider.send(user.phone, 'login_code', data).then((r) => {
+          if (!r.skipped) sentTo.push(maskPhone(user.phone!));
+        }),
+      );
+    }
+    const results = await Promise.allSettled(attempts);
+    for (const r of results) if (r.status === 'rejected') this.logger.warn(`Sign-in code delivery failed: ${String(r.reason)}`);
+
+    const e = env();
+    if (!sentTo.length) {
+      if (e.NODE_ENV === 'production') {
+        await this.redis.del(this.otpKey(challengeId));
+        throw new HttpException({ code: 'OTP_NOT_SENT', message: 'We couldn’t send your sign-in code. Please contact your administrator.' }, HttpStatus.SERVICE_UNAVAILABLE);
+      }
+      this.logger.warn(`[DEV ONLY — no email/SMS provider configured] Sign-in code for ${maskEmail(user.email)}: ${code}`);
+      sentTo.push('the API console (development mode)');
+    }
+    await this.audit.record({ actorId: user.id, actorRole: user.role, action: 'auth.otp.sent', metadata: { channels: sentTo.length }, ip: meta.ip, userAgent: meta.userAgent });
+    return sentTo;
+  }
+
+  private async startOtp(user: { id: string; email: string; phone: string | null; firstName: string; role: Role }, meta: RequestMeta) {
+    const challengeId = randomUUID();
+    const sentTo = await this.sendOtp(user, challengeId, meta);
+    await this.redis.set(`otp-cooldown:${user.id}`, '1', 'EX', OTP_RESEND_SECONDS);
+    return { mfaRequired: true as const, method: 'otp' as const, mfaToken: this.tokens.signMfaChallenge(user.id, challengeId), sentTo, expiresInSeconds: OTP_TTL_SECONDS };
+  }
+
+  async resendOtp(mfaToken: string, meta: RequestMeta) {
+    const { userId, challengeId } = await this.tokens.verifyMfaChallenge(mfaToken);
+    if (!(await this.redis.get(this.otpKey(challengeId)))) throw new UnauthorizedException('Your sign-in attempt expired. Please sign in again.');
+    const free = await this.redis.set(`otp-cooldown:${userId}`, '1', 'EX', OTP_RESEND_SECONDS, 'NX');
+    if (free !== 'OK') throw new HttpException({ code: 'OTP_COOLDOWN', message: `Please wait ${OTP_RESEND_SECONDS} seconds before requesting a new code.` }, HttpStatus.TOO_MANY_REQUESTS);
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    const sentTo = await this.sendOtp(user, challengeId, meta);
+    return { sentTo, expiresInSeconds: OTP_TTL_SECONDS };
+  }
+
+  async verifyMfa(mfaToken: string, code: string, meta: RequestMeta): Promise<SessionResult> {
+    const { userId, challengeId } = await this.tokens.verifyMfaChallenge(mfaToken);
+    const key = this.otpKey(challengeId);
+    const raw = await this.redis.get(key);
+    if (!raw) throw new UnauthorizedException('This code has expired. Please sign in again.');
+    const state = JSON.parse(raw) as { uid: string; hash: string; attempts: number };
+    if (state.uid !== userId) throw new UnauthorizedException();
+
+    const attempts = state.attempts + 1;
+    const clean = code.replace(/\s/g, '');
+    const ok = /^\d{6}$/.test(clean) && timingSafeEqual(Buffer.from(this.otpHash(challengeId, clean)), Buffer.from(state.hash));
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (!ok) {
+      await this.audit.record({ actorId: user.id, actorRole: user.role, action: 'auth.otp.failed', metadata: { attempts }, ip: meta.ip, userAgent: meta.userAgent });
+      if (attempts >= OTP_MAX_ATTEMPTS) {
+        await this.redis.del(key);
+        throw new HttpException({ code: 'OTP_LOCKED', message: 'Too many incorrect codes. Please sign in again.' }, HttpStatus.TOO_MANY_REQUESTS);
+      }
+      const ttl = await this.redis.pttl(key);
+      if (ttl > 0) await this.redis.set(key, JSON.stringify({ ...state, attempts }), 'PX', ttl);
+      throw new UnauthorizedException(`That code didn’t match. ${OTP_MAX_ATTEMPTS - attempts} attempt${OTP_MAX_ATTEMPTS - attempts === 1 ? '' : 's'} left.`);
+    }
+    await this.redis.del(key); // single use
+    if (user.status !== 'ACTIVE') throw new ForbiddenException('This account is not active. Contact the clinic.');
+    await this.audit.record({ actorId: user.id, actorRole: user.role, action: 'auth.login', metadata: { otp: true }, ip: meta.ip, userAgent: meta.userAgent });
+    return this.issue(user.id, meta, true);
   }
 
   async registerPatient(input: RegisterPatientInput, meta: RequestMeta): Promise<SessionResult> {

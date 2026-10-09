@@ -32,6 +32,6 @@ import { ReminderSweeper } from './reminder-sweeper';
     EmailProvider,
     ...(redisEnabled() ? [] : [ReminderSweeper]),
   ],
-  exports: [NotificationsService],
+  exports: [NotificationsService, EmailProvider, SmsProvider],
 })
 export class NotificationsModule {}

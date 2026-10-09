@@ -13,7 +13,7 @@ const acceptBody = z.object({ signature: z.string().trim().min(2).max(120) });
 const itemStatusBody = z.object({ status: z.enum(['PLANNED', 'SCHEDULED', 'DONE', 'CANCELLED']) });
 
 function assertReadable(user: AuthUser) {
-  if (user.role !== 'PATIENT' && !can(user.role, 'treatment-plan:read')) throw new ForbiddenException();
+  if (user.role === 'PATIENT' || !can(user.role, 'treatment-plan:read')) throw new ForbiddenException();
 }
 
 @ApiTags('treatment')
@@ -46,14 +46,14 @@ export class TreatmentController {
   @Post('treatment-plans/:id/accept')
   @Audit({ action: 'treatment_plan.accept', entityType: 'TreatmentPlan', idParam: 'id' })
   accept(@Param('id') id: string, @Body(new ZodPipe(acceptBody)) body: z.infer<typeof acceptBody>, @CurrentUser() user: AuthUser) {
-    if (user.role !== 'PATIENT' && !can(user.role, 'treatment-plan:write')) throw new ForbiddenException();
+    if (user.role === 'PATIENT' || !can(user.role, 'treatment-plan:write')) throw new ForbiddenException();
     return this.treatment.accept(id, body.signature, user);
   }
 
   @Post('treatment-plans/:id/decline')
   @Audit({ action: 'treatment_plan.decline', entityType: 'TreatmentPlan', idParam: 'id' })
   decline(@Param('id') id: string, @CurrentUser() user: AuthUser) {
-    if (user.role !== 'PATIENT' && !can(user.role, 'treatment-plan:write')) throw new ForbiddenException();
+    if (user.role === 'PATIENT' || !can(user.role, 'treatment-plan:write')) throw new ForbiddenException();
     return this.treatment.decline(id, user);
   }
 
@@ -74,7 +74,7 @@ export class TreatmentController {
   @Get('patients/:patientId/prescriptions')
   @Audit({ action: 'prescription.read', entityType: 'Prescription', patientParam: 'patientId' })
   prescriptions(@Param('patientId') patientId: string, @CurrentUser() user: AuthUser) {
-    if (user.role !== 'PATIENT' && !can(user.role, 'record:read')) throw new ForbiddenException();
+    if (user.role === 'PATIENT' || !can(user.role, 'record:read')) throw new ForbiddenException();
     return this.treatment.listPrescriptions(patientId, user);
   }
 }

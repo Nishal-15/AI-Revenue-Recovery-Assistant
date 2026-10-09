@@ -1,6 +1,6 @@
 'use client';
 
-import { can, localDateISO } from '@aesthetiq/shared';
+import { can, doctorName, localDateISO } from '@aesthetiq/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Ban, CalendarClock, Check, LogIn, Play, UserX, X } from 'lucide-react';
 import { useState } from 'react';
@@ -179,7 +179,7 @@ function RescheduleDialog({ a, onClose, onPick, busy }: { a: AppointmentDTO; onC
   for (const s of q.data?.slots ?? []) byDay.set(s.date, [...(byDay.get(s.date) ?? []), s]);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent title="Reschedule appointment" description={`${a.service.name} with ${a.doctor.title} ${a.doctor.displayName} · currently ${fmtDateTime(a.startsAt)}`} className="max-w-2xl">
+      <DialogContent title="Reschedule appointment" description={`${a.service.name} with ${doctorName(a.doctor)} · currently ${fmtDateTime(a.startsAt)}`} className="max-w-2xl">
         {q.isLoading && <p className="text-sm text-ink-400">Finding open times…</p>}
         {q.data && q.data.recommended.length > 0 && (
           <div className="mb-5">

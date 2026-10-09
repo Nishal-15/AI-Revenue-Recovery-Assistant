@@ -1,11 +1,13 @@
 'use client';
 
-import { can, clinicalNoteSchema, prescriptionSchema } from '@aesthetiq/shared';
+import { can, clinicalNoteSchema, doctorName, prescriptionSchema } from '@aesthetiq/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertOctagon, CalendarPlus, Download, FileText, Image as ImageIcon, Lock, Pill, Plus, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { use, useState } from 'react';
 import { RiskPill } from '@/components/admin/appointment-actions';
+import { FileUploader } from '@/components/admin/file-uploader';
+import { PatientFiles } from '@/components/admin/patient-files';
 import { PatientEditDialog } from '@/components/admin/patient-edit-dialog';
 import { Odontogram } from '@/components/admin/odontogram';
 import { PageTitle, statusTone } from '@/components/admin/shell';
@@ -16,7 +18,6 @@ import { api, ApiError, download } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/hooks';
 import type { AppointmentDTO, FileDTO, InvoiceDTO, Paged, PrescriptionDTO, TreatmentPlanDTO } from '@/lib/api/types';
 import { isDemo } from '@/lib/site-config';
-import { uploadClinicalFile } from '@/lib/upload';
 import { fmtDate, fmtDateTime, inr, titleCase } from '@/lib/utils';
 import { useAuth } from '@/stores/auth-store';
 
@@ -141,7 +142,7 @@ export default function PatientRecordPage({ params }: { params: Promise<{ id: st
             <TabsTrigger value="chart">Dental chart</TabsTrigger>
             <TabsTrigger value="plans">Treatment plans</TabsTrigger>
             <TabsTrigger value="rx">Prescriptions</TabsTrigger>
-            <TabsTrigger value="files">X-rays & files</TabsTrigger>
+            {(can(role, 'file:read') || can(role, 'file:upload')) && <TabsTrigger value="files">X-rays & files</TabsTrigger>}
             {can(role, 'billing:read') && <TabsTrigger value="billing">Billing</TabsTrigger>}
           </TabsList>
 
@@ -151,7 +152,7 @@ export default function PatientRecordPage({ params }: { params: Promise<{ id: st
                 <div key={a.id} className="flex flex-wrap items-center gap-4 p-4 text-sm">
                   <span className="w-44 font-medium text-ink-900">{fmtDateTime(a.startsAt)}</span>
                   <span className="flex-1 text-ink-600">
-                    {a.service.name} · {a.doctor.title} {a.doctor.displayName}
+                    {a.service.name} · {doctorName(a.doctor)}
                   </span>
                   <Badge tone={statusTone(a.status)}>{titleCase(a.status)}</Badge>
                 </div>
@@ -211,7 +212,7 @@ export default function PatientRecordPage({ params }: { params: Promise<{ id: st
                   <div>
                     <CardTitle>{plan.title}</CardTitle>
                     <p className="text-xs text-ink-500">
-                      {plan.doctor.title} {plan.doctor.displayName} · {fmtDate(plan.createdAt)}
+                      {doctorName(plan.doctor)} · {fmtDate(plan.createdAt)}
                     </p>
                   </div>
                   <div className="text-right">
@@ -247,7 +248,7 @@ export default function PatientRecordPage({ params }: { params: Promise<{ id: st
             {t.data?.prescriptions.map((rx) => (
               <Card key={rx.id} className="p-5">
                 <p className="mb-3 flex items-center gap-2 text-xs text-ink-500">
-                  <Pill className="size-4 text-champagne-600" /> {rx.doctor.title} {rx.doctor.displayName} · {fmtDate(rx.issuedAt)}
+                  <Pill className="size-4 text-champagne-600" /> {doctorName(rx.doctor)} · {fmtDate(rx.issuedAt)}
                 </p>
                 <ul className="space-y-1 text-sm">
                   {rx.items.map((i) => (
@@ -264,35 +265,18 @@ export default function PatientRecordPage({ params }: { params: Promise<{ id: st
             ))}
           </TabsContent>
 
-          <TabsContent value="files" className="space-y-4">
-            {can(role, 'file:upload') && <UploadCard patientId={id} />}
-            <Card className="divide-y divide-ink-900/[0.05]">
-              {t.data?.files.map((f) => (
-                <div key={f.id} className="flex items-center gap-4 p-4 text-sm">
-                  {f.mimeType.startsWith('image/') ? <ImageIcon className="size-5 text-champagne-600" /> : <FileText className="size-5 text-champagne-600" />}
-                  <div className="flex-1">
-                    <p className="font-medium text-ink-900">{f.description ?? f.fileName}</p>
-                    <p className="text-xs text-ink-400">
-                      {titleCase(f.kind)} · {(f.sizeBytes / 1_000_000).toFixed(1)} MB · {fmtDate(f.createdAt)}
-                      {f.teeth.length ? ` · teeth ${f.teeth.join(', ')}` : ''}
-                    </p>
-                  </div>
-                  <Badge tone={f.scanStatus === 'CLEAN' ? 'success' : f.scanStatus === 'PENDING' ? 'warning' : 'danger'}>{f.scanStatus === 'CLEAN' ? 'Scanned clean' : titleCase(f.scanStatus)}</Badge>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={f.scanStatus !== 'CLEAN'}
-                    onClick={async () => {
-                      const r = await api.get<{ url: string }>(`/files/${f.id}/download`);
-                      if (!isDemo) window.open(r.url, '_blank', 'noopener');
-                    }}
-                  >
-                    <Download /> Open
-                  </Button>
-                </div>
-              ))}
-              {t.data?.files.length === 0 && <EmptyState title="No files yet" />}
-            </Card>
+          <TabsContent value="files" className="space-y-6">
+            {can(role, 'file:read') && (
+              <Card className="p-5">
+                <PatientFiles patientId={id} />
+              </Card>
+            )}
+            {can(role, 'file:upload') && (
+              <Card className="p-5">
+                <h3 className="mb-4 text-lg text-ink-900">Upload files</h3>
+                <FileUploader patient={pt} canView={can(role, 'file:read')} />
+              </Card>
+            )}
           </TabsContent>
 
           {can(role, 'billing:read') && (
@@ -446,53 +430,3 @@ function PrescriptionForm({ patientId, allergies }: { patientId: string; allergi
   );
 }
 
-function UploadCard({ patientId }: { patientId: string }) {
-  const qc = useQueryClient();
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string>();
-  return (
-    <Card className="p-5">
-      <form
-        className="flex flex-wrap items-end gap-3"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const fd = new FormData(e.currentTarget);
-          const file = fd.get('file') as File | null;
-          if (!file?.size) return setMsg('Choose a file first');
-          if (isDemo) return setMsg('Demo mode: uploads go to encrypted S3 + malware scanning in production.');
-          setBusy(true);
-          setMsg(undefined);
-          try {
-            await uploadClinicalFile({ file, patientId, kind: fd.get('kind') as 'XRAY', description: String(fd.get('description') ?? '') || undefined });
-            setMsg('Uploaded and scanned clean.');
-            await qc.invalidateQueries({ queryKey: ['timeline', patientId] });
-          } catch (err) {
-            setMsg(err instanceof ApiError ? err.message : 'Upload failed');
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <Field label="File" htmlFor="file" className="min-w-56 flex-1">
-          <Input id="file" name="file" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf,.dcm" className="pt-2.5" />
-        </Field>
-        <Field label="Type" htmlFor="kind">
-          <Select id="kind" name="kind" defaultValue="XRAY">
-            <option value="XRAY">X-ray / CBCT</option>
-            <option value="INTRAORAL_PHOTO">Intraoral photo</option>
-            <option value="REPORT">Report</option>
-            <option value="OTHER">Other</option>
-          </Select>
-        </Field>
-        <Field label="Description" htmlFor="description" className="min-w-48 flex-1">
-          <Input id="description" name="description" placeholder="e.g. OPG pre-op" />
-        </Field>
-        <Button type="submit" variant="ink" loading={busy}>
-          <Upload /> Upload
-        </Button>
-      </form>
-      {msg && <p className="mt-3 text-sm text-ink-600">{msg}</p>}
-      <p className="mt-2 text-xs text-ink-400">JPEG, PNG, WebP, PDF or DICOM up to 50 MB. Files are checksum-verified and malware-scanned before anyone can open them.</p>
-    </Card>
-  );
-}

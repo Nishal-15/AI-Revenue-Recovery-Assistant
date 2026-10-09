@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
+  can,
   allergySchema,
   clinicalNoteSchema,
   dentalChartEntrySchema,
@@ -76,8 +77,8 @@ export class PatientsController {
   @Get(':id/timeline')
   @RequirePermissions('record:read')
   @Audit({ action: 'record.read', entityType: 'Patient', idParam: 'id', patientParam: 'id' })
-  timeline(@Param('id') id: string) {
-    return this.patients.timeline(id);
+  timeline(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.patients.timeline(id, can(user.role, 'file:read'));
   }
 
   @Get(':id/export')

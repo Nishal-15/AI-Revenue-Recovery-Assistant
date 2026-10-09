@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { computeInvoice, prescriptionSchema, treatmentPlanSchema } from '@aesthetiq/shared';
+import { computeInvoice, doctorName, prescriptionSchema, treatmentPlanSchema } from '@aesthetiq/shared';
 import type { TreatmentItemStatus } from '@prisma/client';
 import type { z } from 'zod';
 import { assertPatientAccess } from '../../common/access';
@@ -131,7 +131,7 @@ export class TreatmentService {
     const body = await this.pdf.prescription({
       issuedAt: rx.issuedAt,
       patient: { name: `${patient.firstName} ${patient.lastName}`, code: patient.patientCode, age, gender: patient.gender },
-      doctor: { name: `${doctor.title} ${doctor.displayName}`, qualifications: doctor.qualifications, registrationNumber: doctor.registrationNumber },
+      doctor: { name: `${doctorName(doctor)}`, qualifications: doctor.qualifications, registrationNumber: doctor.registrationNumber },
       allergies: allergies.map((a) => `${a.substance} (${a.severity.toLowerCase()})`),
       items: rx.items,
       notes: rx.notes,
@@ -145,7 +145,7 @@ export class TreatmentService {
       appointmentId: input.appointmentId,
     });
     const updated = await this.prisma.prescription.update({ where: { id: rx.id }, data: { fileId: file.id }, include: { items: true } });
-    this.events.emit(Events.PrescriptionIssued, { prescriptionId: rx.id, patientId, doctorName: `${doctor.title} ${doctor.displayName}` });
+    this.events.emit(Events.PrescriptionIssued, { prescriptionId: rx.id, patientId, doctorName: `${doctorName(doctor)}` });
     return updated;
   }
 

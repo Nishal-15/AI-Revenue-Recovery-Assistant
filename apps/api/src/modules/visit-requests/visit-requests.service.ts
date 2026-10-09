@@ -1,16 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import {
-  addDaysISO,
-  DAY_PERIOD_LABELS,
-  generateBookingReference,
-  localDateISO,
-  localMinuteOfDay,
-  periodOfMinute,
-  VISIT_REQUEST_MAX_DAYS_AHEAD,
-  VISIT_REQUEST_MAX_OPEN,
-  type DayPeriod,
-  type VisitRequestCreate,
-} from '@aesthetiq/shared';
+import { addDaysISO, DAY_PERIOD_LABELS, type DayPeriod, doctorName, generateBookingReference, localDateISO, localMinuteOfDay, periodOfMinute, VISIT_REQUEST_MAX_DAYS_AHEAD, VISIT_REQUEST_MAX_OPEN, type VisitRequestCreate } from '@aesthetiq/shared';
 import { Prisma, type VisitRequestStatus } from '@prisma/client';
 import type { AuthUser } from '../../common/auth-user';
 import { env } from '../../config/env';
@@ -75,7 +64,7 @@ export class VisitRequestsService {
   }
   private async doctorNames(ids: string[]) {
     const docs = await this.prisma.doctor.findMany({ where: { id: { in: ids } }, select: { id: true, displayName: true, title: true } });
-    return new Map(docs.map((d) => [d.id, `${d.title} ${d.displayName}`]));
+    return new Map(docs.map((d) => [d.id, `${doctorName(d)}`]));
   }
   private messageData(r: RequestRow, extra: Record<string, string> = {}) {
     const date = this.dateISO(r.date);

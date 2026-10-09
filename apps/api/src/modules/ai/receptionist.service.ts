@@ -1,6 +1,6 @@
 import { HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import Anthropic from '@anthropic-ai/sdk';
-import { formatINR, localDateISO } from '@aesthetiq/shared';
+import { doctorName, formatINR, localDateISO } from '@aesthetiq/shared';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import type { AuthUser } from '../../common/auth-user';
@@ -185,13 +185,13 @@ export class ReceptionistService {
           days: i.days ?? 5,
           preference: i.preference ?? 'ANY',
         });
-        const doctorName = new Map(res.doctors.map((d) => [d.id, `${d.title} ${d.displayName}`]));
+        const doctorNames = new Map(res.doctors.map((d) => [d.id, doctorName(d)]));
         const pick = (res.recommended.length ? res.recommended : res.slots).slice(0, 8);
         const fmt = (s: { start: string; doctorId: string; reasons: string[] }) => ({
           start: s.start,
           label: formatWhen(new Date(s.start)),
           doctor_id: s.doctorId,
-          doctor: doctorName.get(s.doctorId),
+          doctor: doctorNames.get(s.doctorId),
           why: s.reasons.slice(0, 1),
         });
         return pick.length

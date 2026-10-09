@@ -29,6 +29,7 @@ export const TEMPLATE_KEYS = [
   'prescription_issued',
   'report_shared',
   'password_reset',
+  'login_code',
   'security_mfa_enabled',
 ] as const;
 export type TemplateKey = (typeof TEMPLATE_KEYS)[number];
@@ -56,6 +57,7 @@ export const CHANNEL_MATRIX: Record<TemplateKey, NotificationChannel[]> = {
   prescription_issued: ['EMAIL'],
   report_shared: ['EMAIL'],
   password_reset: ['EMAIL'],
+  login_code: ['EMAIL', 'SMS'],
   security_mfa_enabled: ['EMAIL'],
 };
 
@@ -196,13 +198,13 @@ export const TEMPLATES: Record<TemplateKey, TemplateDef> = {
     whatsapp: { name: 'payment_receipt_v1', language: 'en', params: (d) => [d.firstName, d.amount, d.invoice, d.link] },
     email: {
       subject: (d) => `Payment received · ${d.amount}`,
-      text: (d) => `Dear ${d.firstName},\n\nThank you — we've received ${d.amount} towards invoice ${d.invoice}. Your receipt is available in your portal: ${d.link}`,
+      text: (d) => `Dear ${d.firstName},\n\nThank you — we've received ${d.amount} towards invoice ${d.invoice}. Please ask at reception if you'd like a printed receipt.`,
     },
   },
   invoice_issued: {
     email: {
       subject: (d) => `Your invoice ${d.invoice}`,
-      text: (d) => `Dear ${d.firstName},\n\nYour invoice ${d.invoice} for ${d.amount} is ready. View, download or pay securely: ${d.link}`,
+      text: (d) => `Dear ${d.firstName},\n\nYour invoice ${d.invoice} for ${d.amount} is ready. You can pay at the clinic, or ask us for a copy of the invoice.`,
     },
   },
   prescription_issued: {
@@ -215,6 +217,14 @@ export const TEMPLATES: Record<TemplateKey, TemplateDef> = {
     email: {
       subject: () => 'A new report is available',
       text: (d) => `Dear ${d.firstName},\n\nA new ${d.kind} has been added to your records. View it securely in your patient portal: ${d.link}`,
+    },
+  },
+  login_code: {
+    sms: { text: (d) => `aesthetiq: ${d.code} is your Dental OS sign-in code. It expires in ${d.minutes} minutes. Never share it with anyone.` },
+    email: {
+      subject: (d) => `${d.code} is your Dental OS sign-in code`,
+      text: (d) =>
+        `Dear ${d.firstName},\n\nYour sign-in code is: ${d.code}\n\nIt expires in ${d.minutes} minutes and can be used once. If you didn't try to sign in, change your password and tell your administrator.\n\näesthetiq foundation · Dental OS`,
     },
   },
   password_reset: {

@@ -1,6 +1,6 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { REMINDER_OFFSETS_HOURS, type NotificationChannel } from '@aesthetiq/shared';
+import { doctorName, type NotificationChannel, REMINDER_OFFSETS_HOURS } from '@aesthetiq/shared';
 import { NotificationSender } from './notification-sender';
 import { Prisma } from '@prisma/client';
 import type { Queue } from 'bullmq';
@@ -56,7 +56,7 @@ export function appointmentTemplateData(a: AppointmentWithRelations, extra: Temp
     appointmentId: a.id,
     firstName: a.patient.firstName,
     service: a.service.name,
-    doctor: `${a.doctor.title} ${a.doctor.displayName}`,
+    doctor: `${doctorName(a.doctor)}`,
     when: formatWhen(a.startsAt),
     reference: a.reference,
     location: a.mode === 'VIRTUAL' ? 'Virtual consultation — your secure video link will be shared before the call' : e.CLINIC_NAME,

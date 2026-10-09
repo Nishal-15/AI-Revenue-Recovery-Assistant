@@ -44,6 +44,72 @@ export class FilesService {
     private readonly events: EventEmitter2,
   ) {}
 
+  /**
+   * Upload through the API (works with both storage drivers). The content is checked by
+   * its magic bytes, not its name; only images, PDF and DICOM are accepted. Malware scanning
+   * runs when clamd is configured; in production an unscanned upload is refused.
+   * The uploader gets a receipt only — nurses can't list or open files afterwards.
+   */
+  async uploadDirect(
+    file: { buffer: Buffer; originalname: string; size: number } | undefined,
+    input: { patientId: string; kind: FileKind; description?: string; appointmentId?: string },
+    actor: AuthUser,
+  ) {
+    if (!file?.buffer?.length) throw new BadRequestException('Choose a file to upload');
+    if (file.size > MAX_UPLOAD_BYTES) throw new BadRequestException(`Files must be smaller than ${MAX_UPLOAD_BYTES / 1024 / 1024} MB`);
+    const patient = await this.prisma.patient.findFirst({ where: { id: input.patientId, deletedAt: null }, select: { id: true } });
+    if (!patient) throw new NotFoundException('Patient not found');
+    const mimeType = sniffMime(file.buffer.subarray(0, 256));
+    if (!mimeType) throw new BadRequestException('Only JPG, PNG, WebP, PDF or DICOM files can be uploaded');
+
+    const e = env();
+    let scanDetail = 'not scanned: no malware scanner configured (development)';
+    if (e.MALWARE_SCAN_MODE === 'clamav' && e.CLAMAV_HOST) {
+      const clam = new ClamdSession(e.CLAMAV_HOST, e.CLAMAV_PORT);
+      clam.write(file.buffer);
+      const verdict = await clam.finish();
+      if (!verdict.clean) {
+        await this.audit.record({ actorId: actor.id, actorRole: actor.role, action: 'file.rejected_malware', entityType: 'Patient', entityId: input.patientId, metadata: { detail: verdict.detail } });
+        throw new BadRequestException('This file failed our security checks and was not saved');
+      }
+      scanDetail = verdict.detail;
+    } else if (e.NODE_ENV === 'production' && e.MALWARE_SCAN_MODE !== 'disabled') {
+      throw new ConflictException('File uploads need the malware scanner (CLAMAV_HOST) in production');
+    }
+
+    const safeName = file.originalname.replace(/[^\w.\- ]/g, '_').slice(-120) || 'upload';
+    const key = `patients/${input.patientId}/${input.kind.toLowerCase()}/${randomUUID()}`;
+    await this.storage.put(key, file.buffer, mimeType);
+    const row = await this.prisma.medicalFile.create({
+      data: {
+        patientId: input.patientId,
+        appointmentId: input.appointmentId,
+        uploadedById: actor.id,
+        kind: input.kind,
+        fileName: safeName,
+        mimeType,
+        sizeBytes: file.size,
+        sha256: createHash('sha256').update(file.buffer).digest('hex'),
+        s3Key: key,
+        description: input.description,
+        scanStatus: 'CLEAN',
+        scannedAt: new Date(),
+        scanDetail,
+        visibleToPatient: false,
+      },
+      select: { id: true, kind: true, fileName: true, sizeBytes: true, createdAt: true },
+    });
+    return row;
+  }
+
+  /** Decrypted content for viewing/downloading (Super Admin and Doctor only — enforced by the controller). */
+  async content(fileId: string) {
+    const file = await this.prisma.medicalFile.findFirst({ where: { id: fileId, deletedAt: null } });
+    if (!file) throw new NotFoundException('File not found');
+    if (file.scanStatus !== 'CLEAN') throw new ConflictException('This file is still being checked. Try again in a moment.');
+    return { file, body: await this.storage.read(file.s3Key) };
+  }
+
   async requestUpload(input: UploadRequest, actor: AuthUser) {
     await this.prisma.patient.findFirstOrThrow({ where: { id: input.patientId, deletedAt: null } });
     const safeName = input.fileName.replace(/[^\w.\- ]/g, '_').slice(-120);

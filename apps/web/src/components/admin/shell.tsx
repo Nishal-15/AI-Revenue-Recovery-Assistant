@@ -1,7 +1,7 @@
 'use client';
 
 import { can, ROLE_LABELS, type Permission } from '@aesthetiq/shared';
-import { Bell, CalendarClock, CalendarDays, ClipboardList, Inbox, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Receipt, ScrollText, Search, ShieldCheck, Sofa, UserCog, Users, X } from 'lucide-react';
+import { Bell, CalendarClock, CalendarDays, ClipboardList, Inbox, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Receipt, ScrollText, Search, Sofa, Upload, UserCog, Users, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -20,12 +20,12 @@ const NAV: { href: string; label: string; Icon: typeof LayoutDashboard; perm?: P
   { href: '/admin/schedule', label: 'Schedule & AI', Icon: CalendarDays, perm: 'appointment:read' },
   { href: '/admin/waiting-room', label: 'Waiting room', Icon: Sofa, perm: 'waiting-room:manage' },
   { href: '/admin/patients', label: 'Patients', Icon: Users, perm: 'patient:search' },
+  { href: '/admin/files', label: 'Upload files', Icon: Upload, perm: 'file:upload' },
   { href: '/admin/billing', label: 'Billing', Icon: Receipt, perm: 'billing:read' },
   { href: '/admin/marketing', label: 'Marketing & leads', Icon: Megaphone, perm: 'marketing:ai' },
   { href: '/admin/communications', label: 'Communications', Icon: MessageSquare, perm: 'notification:send' },
   { href: '/admin/staff', label: 'Staff', Icon: UserCog, perm: 'user:manage' },
   { href: '/admin/audit', label: 'Audit log', Icon: ScrollText, perm: 'audit:read' },
-  { href: '/admin/security', label: 'Security', Icon: ShieldCheck },
 ];
 
 interface AdminEvent {

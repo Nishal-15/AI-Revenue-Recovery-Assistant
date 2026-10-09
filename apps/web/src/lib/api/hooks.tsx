@@ -71,7 +71,6 @@ export function useRequireSession(area: 'portal' | 'admin') {
       const isPatient = user.role === 'PATIENT';
       if (area === 'portal' && !isPatient) router.replace(homeFor(user));
       if (area === 'admin' && isPatient) router.replace('/portal');
-      if (area === 'admin' && user.mfaEnrollmentRequired && !location.pathname.startsWith('/admin/security')) router.replace('/admin/security');
     }
   }, [status, user, area, router]);
 

@@ -1,8 +1,9 @@
-import { Body, Controller, ForbiddenException, Get, Global, Module, Param, Post, Query, Req, Delete } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Global, Module, Param, Post, Query, Req, Res, Delete, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { RawBodyRequest } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { can, FILE_KINDS, uploadRequestSchema } from '@aesthetiq/shared';
-import type { Request } from 'express';
+import { FILE_KINDS, MAX_UPLOAD_BYTES, UPLOADABLE_FILE_KINDS } from '@aesthetiq/shared';
+import type { Request, Response } from 'express';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { AuthUser } from '../../common/auth-user';
@@ -12,12 +13,14 @@ import { env } from '../../config/env';
 import { FilesService } from './files.service';
 import { StorageService } from './storage.service';
 
-/** Clinical staff need file:read; patients pass here and are limited to their own files in the service. */
-function assertCanReadFiles(user: AuthUser) {
-  if (user.role !== 'PATIENT' && !can(user.role, 'file:read')) throw new ForbiddenException();
-}
-
 const listQuery = z.object({ patientId: z.string(), kind: z.enum(FILE_KINDS).optional() });
+const uploadFields = z.object({
+  patientId: z.string().min(1).max(40),
+  kind: z.enum(UPLOADABLE_FILE_KINDS),
+  description: z.string().trim().max(500).optional(),
+  appointmentId: z.string().max(40).optional(),
+});
+const contentQuery = z.object({ download: z.enum(['1', 'true']).optional() });
 const scanResultSchema = z.object({ key: z.string(), clean: z.boolean(), detail: z.string().max(500) });
 
 @ApiTags('files')
@@ -25,37 +28,47 @@ const scanResultSchema = z.object({ key: z.string(), clean: z.boolean(), detail:
 export class FilesController {
   constructor(private readonly files: FilesService) {}
 
-  @Post('uploads')
+  /**
+   * Upload an X-ray, lab report, patient record or clinical photo (multipart field "file").
+   * Super Admin, Doctor and Nurse. The response is a receipt only.
+   */
+  @Post()
   @ApiBearerAuth()
   @RequirePermissions('file:upload')
-  @Audit({ action: 'file.upload.request', entityType: 'MedicalFile' })
-  requestUpload(@Body(new ZodPipe(uploadRequestSchema)) body: z.infer<typeof uploadRequestSchema>, @CurrentUser() user: AuthUser) {
-    return this.files.requestUpload(body, user);
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } }))
+  @Audit({ action: 'file.upload', entityType: 'MedicalFile' })
+  upload(
+    @UploadedFile() file: { buffer: Buffer; originalname: string; size: number } | undefined,
+    @Body(new ZodPipe(uploadFields)) body: z.infer<typeof uploadFields>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.files.uploadDirect(file, body, user);
   }
 
-  @Post(':id/confirm')
-  @ApiBearerAuth()
-  @RequirePermissions('file:upload')
-  @Audit({ action: 'file.upload.confirm', entityType: 'MedicalFile', idParam: 'id' })
-  confirm(@Param('id') id: string, @CurrentUser() user: AuthUser) {
-    return this.files.confirmUpload(id, user);
-  }
-
-  /** Staff need file:read; patients may list their own (ownership enforced in the service). */
+  /** List a patient's files — Super Admin and Doctor only. */
   @Get()
   @ApiBearerAuth()
+  @RequirePermissions('file:read')
   @Audit({ action: 'file.list', entityType: 'MedicalFile' })
   list(@Query(new ZodPipe(listQuery)) q: z.infer<typeof listQuery>, @CurrentUser() user: AuthUser) {
-    assertCanReadFiles(user);
     return this.files.list(q.patientId, user, q.kind);
   }
 
-  @Get(':id/download')
+  /** View (inline) or download a file — Super Admin and Doctor only. Every access is audited. */
+  @Get(':id/content')
   @ApiBearerAuth()
-  @Audit({ action: 'file.download', entityType: 'MedicalFile', idParam: 'id' })
-  download(@Param('id') id: string, @CurrentUser() user: AuthUser) {
-    assertCanReadFiles(user);
-    return this.files.downloadUrl(id, user);
+  @RequirePermissions('file:read')
+  @Audit({ action: 'file.view', entityType: 'MedicalFile', idParam: 'id' })
+  async content(@Param('id') id: string, @Query(new ZodPipe(contentQuery)) q: z.infer<typeof contentQuery>, @Res() res: Response) {
+    const { file, body } = await this.files.content(id);
+    const name = file.fileName.replace(/[^\w.\- ]/g, '_');
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('Content-Length', String(body.length));
+    res.setHeader('Content-Disposition', `${q.download ? 'attachment' : 'inline'}; filename="${name}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+    res.end(body);
   }
 
   @Delete(':id')
