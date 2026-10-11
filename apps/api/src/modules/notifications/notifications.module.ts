@@ -10,18 +10,21 @@ import {
 import { NOTIFICATIONS_QUEUE } from './notifications.constants';
 import { NotificationsListener } from './notifications.listener';
 import { NotificationsService } from './notifications.service';
+import { NotificationOpsController } from './ops';
 import { ChannelRouter, EmailProvider, SmsProvider, WhatsAppProvider } from './providers';
-import { ReminderSweeper } from './reminder-sweeper';
+import { InboxController, InboxService } from './inbox';
+import { DoctorDigestService, ReminderService } from './reminders';
 
 /**
  * API-process side: producers, event listener, webhooks, SSE.
  * With REDIS_URL → messages go through the BullMQ queue (delivered by the worker, with retries).
- * Without   → messages are delivered directly and reminders come from ReminderSweeper.
+ * Without   → messages are delivered directly. Reminders and the doctor's daily summary are
+ *             durable rows processed by NotificationJobs (worker, or API without Redis).
  */
 @Global()
 @Module({
   imports: redisEnabled() ? [BullModule.registerQueue({ name: NOTIFICATIONS_QUEUE })] : [],
-  controllers: [NotificationsController, WhatsAppWebhookController, AdminEventsController],
+  controllers: [NotificationsController, WhatsAppWebhookController, AdminEventsController, InboxController, NotificationOpsController],
   providers: [
     NotificationsService,
     NotificationsListener,
@@ -30,8 +33,10 @@ import { ReminderSweeper } from './reminder-sweeper';
     WhatsAppProvider,
     SmsProvider,
     EmailProvider,
-    ...(redisEnabled() ? [] : [ReminderSweeper]),
+    InboxService,
+    ReminderService,
+    DoctorDigestService,
   ],
-  exports: [NotificationsService, EmailProvider, SmsProvider],
+  exports: [NotificationsService, EmailProvider, SmsProvider, InboxService, ReminderService, DoctorDigestService],
 })
 export class NotificationsModule {}

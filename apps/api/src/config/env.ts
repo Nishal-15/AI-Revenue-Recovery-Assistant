@@ -33,6 +33,8 @@ const schema = z.object({
   /** Patient sessions: absolute lifetime from sign-in (refreshing does not extend it). */
   REFRESH_TTL_DAYS: z.coerce.number().default(14),
   /** Staff sessions: absolute lifetime from sign-in — staff sign in (with a code) at least once a day. */
+  /** Run reminders / daily summary every minute (default on). Test harnesses turn it off and trigger runs explicitly. */
+  NOTIFICATION_JOBS_ENABLED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
   STAFF_SESSION_HOURS: z.coerce.number().int().min(1).max(72).default(12),
   /** Optional: send this value in the x-health-token header to get detailed /health/ready output in production. */
   HEALTH_TOKEN: z.string().min(24).optional(),

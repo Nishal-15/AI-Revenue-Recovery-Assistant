@@ -7,6 +7,9 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { env } from './config/env';
 import { bullConnection } from './config/redis-connection';
 import { JobsService } from './jobs/jobs.service';
+import { InboxService } from './modules/notifications/inbox';
+import { DoctorDigestService, NotificationJobs, ReminderService } from './modules/notifications/reminders';
+import { SettingsService } from './modules/settings/settings.module';
 import { AuditService } from './modules/audit/audit.service';
 import { NOTIFICATIONS_QUEUE } from './modules/notifications/notifications.constants';
 import { NotificationSender } from './modules/notifications/notification-sender';
@@ -38,6 +41,12 @@ import { RedisModule } from './redis/redis.module';
     EmailProvider,
     AuditService,
     JobsService,
+    SettingsService,
+    InboxService,
+    ReminderService,
+    DoctorDigestService,
+    // Durable reminders (16 h) and the doctor's daily summary, every minute.
+    NotificationJobs,
   ],
 })
 class WorkerModule {}

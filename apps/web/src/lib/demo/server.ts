@@ -480,6 +480,24 @@ route('POST', '/appointments/staff', ({ body, token }) => {
   save();
   return apptDTO(a);
 });
+route('GET', '/appointments/day', ({ query, token }) => {
+  const u = requireUser(token, ...STAFF);
+  const s = load();
+  const date = query.get('date') ?? localDateISO(new Date(), TZ);
+  const wanted = query.get('doctorId') ?? u.doctorId;
+  const cat = CATALOG_DOCTORS.find((d) => docId(d.slug) === wanted) ?? CATALOG_DOCTORS[0]!;
+  const mine = { id: docId(cat.slug), displayName: cat.displayName, title: cat.title };
+  const appointments = s.appointments.filter((a) => a.doctorId === mine.id && localDateISO(new Date(a.startsAt), TZ) === date).sort((a, b) => a.startsAt.localeCompare(b.startsAt)).map(apptDTO);
+  const pendingAppointments = s.appointments.filter((a) => a.doctorId === mine.id && a.status === 'PENDING' && new Date(a.startsAt) > new Date()).map(apptDTO);
+  return { date, timeZone: TZ, doctor: { id: mine.id, displayName: mine.displayName, title: mine.title }, appointments, pendingAppointments };
+});
+route('GET', '/visit-requests', () => []);
+route('GET', '/me/visit-requests', () => []);
+route('GET', '/me/documents', () => []);
+route('GET', '/files/uploads/mine', () => []);
+route('GET', '/settings/booking', () => ({ sameDayCutoff: null }));
+route('GET', '/inbox', () => []);
+route('GET', '/inbox/unread-count', () => ({ unread: 0 }));
 route('GET', '/appointments', ({ query, token }) => {
   requireUser(token, ...STAFF);
   const s = load();
@@ -571,6 +589,25 @@ route('GET', '/patients/search', ({ query, token }) => {
     .patients.filter((p) => `${p.firstName} ${p.lastName} ${p.patientCode} ${p.phone} ${p.email}`.toLowerCase().includes(q))
     .slice(0, 20)
     .map((p) => ({ ...p, score: 1 }));
+});
+// ── New portal features (demo: read-only, illustrative) ─────────────────────────
+route('GET', '/patients/identify', ({ query, token }) => {
+  requireUser(token, ...STAFF);
+  const q = (query.get('q') ?? '').toLowerCase();
+  return load()
+    .patients.filter((p) => `${p.firstName} ${p.lastName} ${p.patientCode} ${p.phone}`.toLowerCase().includes(q))
+    .slice(0, 10)
+    .map((p) => ({ id: p.id, patientCode: p.patientCode, firstName: p.firstName, lastName: p.lastName, birthYear: p.dateOfBirth ? Number(p.dateOfBirth.slice(0, 4)) : null, phoneLast4: p.phone.slice(-4) }));
+});
+route('GET', '/patients/lookup', ({ query, token }) => {
+  requireUser(token, 'SUPER_ADMIN', 'DOCTOR');
+  const digits = (query.get('phone') ?? '').replace(/\D/g, '').slice(-10);
+  if (digits.length < 6) return { query: null, patients: [] };
+  const s = load();
+  const patients = s.patients
+    .filter((p) => p.phone.replace(/\D/g, '').endsWith(digits))
+    .map((p) => ({ ...p, visits: s.appointments.filter((a) => a.patientId === p.id).length, upcoming: null, lastVisit: null }));
+  return { query: `+91${digits}`, patients };
 });
 route('GET', '/patients/:id', ({ params, token }) => (requireUser(token, ...STAFF), patientDTO(params.id!)));
 route('GET', '/patients/:id/timeline', ({ params, token }) => {

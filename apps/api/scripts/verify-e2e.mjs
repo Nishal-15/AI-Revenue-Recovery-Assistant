@@ -544,6 +544,166 @@ async function main() {
     check('Security: suspending an account cuts off its existing access immediately (401)', afterSuspend.status === 401, `status ${afterSuspend.status}`);
   }
 
+  // ── 5f. Notifications: confirmation, 16-hour reminders, daily summary, live inbox ─
+  if (process.env.DATABASE_URL && doctorToken && docId && patientToken && patientBToken) {
+    const { PrismaClient } = await import('@prisma/client');
+    const db = new PrismaClient();
+    const streamCtl = new AbortController();
+    try {
+      const pid = reg.data.user.patientId;
+      const svc = services.slice(0, 2).find((x) => x.isBookableOnline) ?? services[0];
+      const staffAv = await call('GET', `/scheduling/availability?serviceId=${svc.id}&doctorId=${docId}&from=${today}&days=14`);
+      const slots = staffAv.data?.slots ?? [];
+      const H = 3_600_000;
+      const far = slots.filter((x) => new Date(x.start).getTime() - Date.now() > 40 * H);
+      const book = (start, patientId = pid, doctorId = docId) => call('POST', '/appointments/staff', { token: admin.token, body: { patientId, serviceId: svc.id, doctorId, start, source: 'RECEPTION' } });
+      const remindersOf = (id) => db.appointmentReminder.findMany({ where: { appointmentId: id }, orderBy: [{ createdAt: 'asc' }] });
+
+      // Live stream: open the doctor's SSE before confirming.
+      let doctorGotEvent = false;
+      let patientBGotEvent = false;
+      const listen = async (token, onEvent) => {
+        try {
+          const res = await fetch(`${API}/inbox/stream`, { headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' }, signal: streamCtl.signal });
+          const reader = res.body.getReader();
+          const dec = new TextDecoder();
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (/event: inbox/.test(dec.decode(value))) onEvent();
+          }
+        } catch {}
+      };
+      void listen(doctorToken, () => (doctorGotEvent = true));
+      void listen(patientBToken, () => (patientBGotEvent = true));
+      await sleep(800);
+
+      // E. Confirmation → in-app for patient and doctor, with the exact confirmed time.
+      const a1 = await book(far[0]?.start);
+      check('Confirm: staff booking is confirmed', a1.status === 201 && a1.data?.status === 'CONFIRMED', `status ${a1.status} ${a1.data?.message ?? ''}`);
+      await sleep(1500);
+      const pInbox = await call('GET', '/inbox?take=50', { token: patientToken });
+      const conf = pInbox.data?.find?.((n) => n.type === 'appointment.confirmed');
+      const timeText = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }).format(new Date(a1.data?.startsAt));
+      check('Confirm: patient gets an in-app confirmation with the confirmed time', !!conf && conf.body.includes(timeText), conf?.body);
+      const dInbox = await call('GET', '/inbox?take=50', { token: doctorToken });
+      check('Confirm: doctor gets an in-app notification', dInbox.data?.some?.((n) => n.type === 'appointment.confirmed' && n.link?.includes(pid)));
+      check('Live: the doctor’s stream received the event', doctorGotEvent);
+      check('Live: another patient’s stream received nothing', !patientBGotEvent);
+
+      // F. 16-hour reminders, patient + doctor, from the exact start.
+      let r1 = await remindersOf(a1.data.id);
+      const start1 = new Date(a1.data.startsAt).getTime();
+      check('Reminders: one patient and one doctor reminder created', r1.length === 2 && new Set(r1.map((r) => r.recipient)).size === 2 && r1.every((r) => r.status === 'PENDING'));
+      check('Reminders: due exactly 16 hours before the confirmed start', r1.every((r) => r.dueAt.getTime() === start1 - 16 * H), r1.map((r) => r.dueAt.toISOString()).join(','));
+
+      // Reschedule → old reminders cancelled, new ones from the new time, no pending obsolete ones.
+      const moveTo = far[far.length - 1]?.start;
+      const mv = await call('POST', `/appointments/${a1.data.id}/reschedule`, { token: admin.token, body: { start: moveTo } });
+      await sleep(1500);
+      r1 = await remindersOf(a1.data.id);
+      const newStart = new Date(moveTo).getTime();
+      const pend = r1.filter((r) => r.status === 'PENDING');
+      check('Reschedule: old reminders cancelled', mv.status === 201 && r1.filter((r) => r.status === 'CANCELLED' && r.appointmentStartsAt.getTime() === start1).length === 2, `${mv.status} ${r1.map((r) => r.status).join(',')}`);
+      check('Reschedule: new reminders computed from the new time (no obsolete ones pending)', pend.length === 2 && pend.every((r) => r.dueAt.getTime() === newStart - 16 * H && r.appointmentStartsAt.getTime() === newStart));
+      check('Reschedule: patient notified in-app', (await call('GET', '/inbox?take=50', { token: patientToken })).data?.some?.((n) => n.type === 'appointment.rescheduled'));
+
+      // Cancel → nothing pending.
+      await call('POST', `/appointments/${a1.data.id}/cancel`, { token: admin.token, body: { reason: 'E2E' } });
+      await sleep(1500);
+      r1 = await remindersOf(a1.data.id);
+      check('Cancel: all pending reminders invalidated', r1.every((r) => r.status !== 'PENDING') && r1.filter((r) => r.status === 'CANCELLED').length === 4);
+
+      // Pending (unconfirmed) requests never get reminders.
+      const guestSlot = far[1];
+      const guest = await call('POST', '/appointments', { body: { serviceId: svc.id, doctorId: guestSlot?.doctorId, start: guestSlot?.start, consentToContact: true, patient: { firstName: 'E2E', lastName: `Pending ${tag}`, phone: phone(80) } } });
+      await sleep(800);
+      check('Reminders: none for a pending request', guest.data?.status === 'PENDING' && (await remindersOf(guest.data.id)).length === 0);
+
+      // Late confirmation (less than 16 h ahead): policy = send now if ≥ 3 h remain, else skip.
+      const soon = slots.filter((x) => { const d = new Date(x.start).getTime() - Date.now(); return d > 3.5 * H && d < 15 * H; });
+      const tooSoon = slots.filter((x) => { const d = new Date(x.start).getTime() - Date.now(); return d > 0.25 * H && d < 2.5 * H; });
+      if (soon[0]) {
+        const late = await book(soon[0].start);
+        await sleep(1200);
+        const lr = await remindersOf(late.data.id);
+        check('Late confirmation: reminder due now (policy), not in the past', lr.length === 2 && lr.every((r) => r.status === 'PENDING' && r.dueAt.getTime() <= Date.now() && r.dueAt.getTime() > Date.now() - 60_000));
+        // Duplicate processing: two parallel runs + one more.
+        await Promise.all([call('POST', '/ops/notifications/run', { token: admin.token }), call('POST', '/ops/notifications/run', { token: admin.token })]);
+        await call('POST', '/ops/notifications/run', { token: admin.token });
+        await sleep(1500);
+        const after = await remindersOf(late.data.id);
+        check('Reminders: sent once each', after.every((r) => r.status === 'SENT'), after.map((r) => r.status).join(','));
+        const msgs = await db.notification.findMany({ where: { appointmentId: late.data.id, template: { in: ['appointment_reminder', 'doctor_reminder'] } } });
+        const perKey = new Map();
+        for (const m of msgs) perKey.set(`${m.template}:${m.channel}`, (perKey.get(`${m.template}:${m.channel}`) ?? 0) + 1);
+        check('Reminders: duplicate job runs did not create duplicate messages', [...perKey.values()].every((n) => n === 1), JSON.stringify(Object.fromEntries(perKey)));
+        const inboxRows = await db.inAppNotification.findMany({ where: { dedupeKey: { startsWith: `reminder:${late.data.id}:PATIENT` } } });
+        const inboxRem = inboxRows.map((n) => ({ title: n.title }));
+        check('Reminders: exactly one in-app reminder for the patient (this appointment)', inboxRows.length === 1, inboxRows.map((n) => n.title).join(' | '));
+        check('Reminders: wording uses today/tomorrow/date correctly', /^Reminder: your appointment is (today|tomorrow|on .+) at /.test(inboxRem[0]?.title ?? ''), inboxRem[0]?.title);
+        const doctorRem = (await call('GET', '/inbox?take=50', { token: doctorToken })).data.filter((n) => n.type === 'appointment.reminder');
+        check('Reminders: the doctor got one too (patient name + ID, no clinical detail)', doctorRem.length >= 1 && doctorRem[0].body.includes('AF-'), doctorRem[0]?.body);
+        const attempts = await db.notificationAttempt.count({ where: { notification: { appointmentId: late.data.id, template: { in: ['appointment_reminder', 'doctor_reminder'] } } } });
+        check('Delivery: every attempt is recorded (honest SKIPPED without a provider)', attempts === msgs.length && msgs.every((m) => m.status === 'SKIPPED'), `${attempts} attempts / ${msgs.length} messages`);
+      } else {
+        check('Late confirmation scenario available (slot 3–15 h ahead)', true, 'skipped: no slot in that window right now');
+      }
+      if (tooSoon[0]) {
+        const vlate = await book(tooSoon[0].start);
+        await sleep(1000);
+        const vr = await remindersOf(vlate.data.id);
+        check('Late confirmation under 3 h: no stale reminder (recorded as SKIPPED)', vr.length === 2 && vr.every((r) => r.status === 'SKIPPED'));
+      }
+
+      // Crash recovery: a row stuck in PROCESSING (worker died) is picked up again.
+      // (second doctor, so it can't overlap the other test bookings)
+      const a2 = await book(far[0]?.start, pid, doctor2Id ?? docId);
+      await sleep(1000);
+      const [stuck] = a2.data?.id ? await remindersOf(a2.data.id) : [];
+      if (!stuck) throw new Error(`crash-recovery setup failed: ${a2.status} ${a2.data?.message ?? ''}`);
+      await db.$executeRawUnsafe(`UPDATE appointment_reminders SET status='PROCESSING', "dueAt"=now() - interval '1 minute', "updatedAt"=now() - interval '20 minutes' WHERE id = $1`, stuck.id);
+      await call('POST', '/ops/notifications/run', { token: admin.token });
+      const recovered = await db.appointmentReminder.findUnique({ where: { id: stuck.id } });
+      check('Durability: a reminder stuck mid-send after a crash is recovered and sent', recovered.status === 'SENT', recovered.status);
+
+      // G. Daily summary at the configured time, once per doctor per day.
+      const original = (await call('GET', '/settings', { token: admin.token })).data;
+      await call('PUT', '/settings', { token: admin.token, body: { ...original, doctorDailySchedule: { enabled: true, time: '00:00', sendWhenEmpty: true } } });
+      await call('POST', '/ops/notifications/run', { token: admin.token });
+      await call('POST', '/ops/notifications/run', { token: admin.token });
+      const digests = await db.doctorDailyDigest.count({ where: { doctorId: docId } });
+      const dSummary = (await call('GET', '/inbox?take=50', { token: doctorToken })).data.filter((n) => n.type === 'schedule.daily');
+      check('Daily summary: doctor receives today’s schedule once', digests === 1 && dSummary.length === 1, `${digests} digest rows, ${dSummary.length} notifications`);
+
+      // I. Same-day cutoff (configurable) enforced by the server.
+      await call('PUT', '/settings', { token: admin.token, body: { ...original, booking: { sameDayCutoff: '00:00' } } });
+      const sameDay = await call('POST', '/me/visit-requests', { token: patientToken, body: { serviceId: svc.id, date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()), period: 'EVENING' } });
+      check('Booking: same-day cutoff (when configured) is enforced by the server', sameDay.status === 400 && /Same-day requests close/.test(sameDay.data?.message ?? ''), sameDay.data?.message);
+      await call('PUT', '/settings', { token: admin.token, body: original });
+      check('Settings: only the Super Admin can change them (doctor 403)', (await call('PUT', '/settings', { token: doctorToken, body: original })).status === 403);
+      check('Settings: booking rules are readable without secrets', (await call('GET', '/settings/booking')).status === 200);
+
+      // H. Inbox isolation.
+      const pN = (await call('GET', '/inbox?take=50', { token: patientToken })).data[0];
+      const bList = await call('GET', '/inbox?take=50', { token: patientBToken });
+      check("Security: patient B never sees patient A's notifications", bList.status === 200 && !bList.data.some((n) => n.id === pN?.id));
+      check("Security: patient B cannot mark patient A's notification read (404)", (await call('POST', `/inbox/${pN?.id}/read`, { token: patientBToken })).status === 404);
+      const unreadBefore = (await call('GET', '/inbox/unread-count', { token: patientToken })).data.unread;
+      await call('POST', `/inbox/${pN?.id}/read`, { token: patientToken });
+      const unreadAfter = (await call('GET', '/inbox/unread-count', { token: patientToken })).data.unread;
+      check('Inbox: unread count and mark-as-read work', unreadBefore >= 1 && unreadAfter === unreadBefore - 1, `${unreadBefore} → ${unreadAfter}`);
+      check('Security: unauthenticated inbox access refused (401)', (await call('GET', '/inbox')).status === 401);
+    } catch (err) {
+      check('Notification section completed', false, String(err).slice(0, 200));
+    } finally {
+      streamCtl.abort();
+      await db.$disconnect();
+    }
+  } else {
+    check('Notification section ran', false, 'needs DATABASE_URL and the doctor/patient tokens');
+  }
+
   // ── 6. Billing ───────────────────────────────────────────────────────────
   const inv = await call('POST', '/billing/invoices', { token: admin.token, body: { patientId: pA.data.id, issue: true, items: [{ description: 'E2E consultation', quantity: 1, unitPricePaise: 150000, gstRate: 0 }, { description: 'E2E whitening', quantity: 1, unitPricePaise: 100000, gstRate: 18 }] } });
   check('Billing: create & issue invoice', inv.status === 201 && inv.data?.number && inv.data?.totalPaise === 268000, `status ${inv.status} no=${inv.data?.number} total=${inv.data?.totalPaise}`);

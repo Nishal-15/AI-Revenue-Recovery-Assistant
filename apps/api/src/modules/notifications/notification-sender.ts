@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { NotificationChannel } from '@aesthetiq/shared';
 import { PrismaService } from '../../prisma/prisma.service';
+import { InboxService } from './inbox';
 import { ChannelRouter, ProviderError, type SendResult } from './providers';
 import type { TemplateData, TemplateKey } from './templates';
 
@@ -18,13 +19,21 @@ export class NotificationSender {
   constructor(
     private readonly prisma: PrismaService,
     private readonly router: ChannelRouter,
+    private readonly inbox: InboxService,
   ) {}
 
   async deliver(notificationId: string, isFinalAttempt: boolean): Promise<SendResult | 'noop'> {
-    const n = await this.prisma.notification.findUnique({ where: { id: notificationId } });
-    if (!n || ['SENT', 'DELIVERED', 'READ', 'SKIPPED'].includes(n.status)) return 'noop';
+    // Claim: only QUEUED / RETRY_SCHEDULED rows are sent, and only by one worker at a time.
+    const claimed = await this.prisma.notification.updateMany({ where: { id: notificationId, status: { in: ['QUEUED', 'RETRY_SCHEDULED'] } }, data: { status: 'SENDING' } });
+    if (!claimed.count) return 'noop';
+    const n = await this.prisma.notification.findUniqueOrThrow({ where: { id: notificationId } });
+    const attempt = await this.prisma.notificationAttempt.create({ data: { notificationId: n.id, attempt: n.attempts + 1, outcome: 'SENDING' } });
     try {
       const result = await this.router.send(n.channel as NotificationChannel, n.recipient, n.template as TemplateKey, n.payload as TemplateData);
+      await this.prisma.notificationAttempt.update({
+        where: { id: attempt.id },
+        data: { outcome: result.skipped ? 'SKIPPED' : 'SENT', provider: result.provider, providerMessageId: result.messageId, finishedAt: new Date(), error: result.skipped ? 'Provider not configured' : null },
+      });
       await this.prisma.notification.update({
         where: { id: n.id },
         data: {
@@ -39,10 +48,22 @@ export class NotificationSender {
       return result;
     } catch (err) {
       const retryable = !(err instanceof ProviderError) || err.retryable;
+      const final = isFinalAttempt || !retryable;
+      await this.prisma.notificationAttempt.update({ where: { id: attempt.id }, data: { outcome: final ? 'FAILED' : 'RETRY_SCHEDULED', error: String(err).slice(0, 500), finishedAt: new Date() } });
       await this.prisma.notification.update({
         where: { id: n.id },
-        data: { status: isFinalAttempt || !retryable ? 'FAILED' : 'QUEUED', error: String(err).slice(0, 500), attempts: { increment: 1 } },
+        data: { status: final ? 'FAILED' : 'RETRY_SCHEDULED', error: String(err).slice(0, 500), attempts: { increment: 1 } },
       });
+      if (final) {
+        // Integration failure → Super Admin alert (no message content, just which channel/template failed).
+        await this.inbox.notifyRoles(['SUPER_ADMIN'], {
+          type: 'integration.failure',
+          title: `${n.channel === 'WHATSAPP' ? 'WhatsApp' : n.channel === 'SMS' ? 'SMS' : 'Email'} message failed`,
+          body: `${n.template.replace(/_/g, ' ')} could not be delivered. See Communications.`,
+          link: '/admin/communications',
+          dedupeKey: `notification-failed:${n.id}`,
+        });
+      }
       throw err;
     }
   }

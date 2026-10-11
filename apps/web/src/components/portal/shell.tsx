@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/primitives';
 import { api } from '@/lib/api/client';
 import { useRequireSession } from '@/lib/api/hooks';
+import { NotificationBell } from '@/components/notifications/notification-center';
 import { isDemo } from '@/lib/site-config';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth-store';
@@ -40,6 +41,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
           <Logo tone="dark" />
           <div className="flex items-center gap-4">
             {isDemo && <span className="hidden rounded-full bg-champagne-200 px-3 py-1 text-xs font-semibold text-champagne-700 sm:inline">Demo data</span>}
+            <NotificationBell tone="plain" allHref="/portal/notifications" />
             <div className="hidden text-right text-sm sm:block">
               <p className="font-medium text-ink-900">
                 {user.firstName} {user.lastName}

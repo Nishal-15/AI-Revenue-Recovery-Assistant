@@ -14,7 +14,7 @@ interface NotificationRow {
   id: string;
   channel: 'WHATSAPP' | 'SMS' | 'EMAIL' | 'IN_APP';
   template: string;
-  status: 'QUEUED' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'SKIPPED';
+  status: 'QUEUED' | 'SENDING' | 'RETRY_SCHEDULED' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'SKIPPED';
   provider?: string | null;
   error?: string | null;
   attempts: number;
@@ -28,6 +28,8 @@ const TONE: Record<NotificationRow['status'], 'success' | 'gold' | 'neutral' | '
   DELIVERED: 'success',
   SENT: 'gold',
   QUEUED: 'neutral',
+  SENDING: 'neutral',
+  RETRY_SCHEDULED: 'gold',
   SKIPPED: 'neutral',
   FAILED: 'danger',
 };

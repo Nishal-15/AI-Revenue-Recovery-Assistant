@@ -1,14 +1,15 @@
 'use client';
 
 import { can, ROLE_LABELS, type Permission } from '@aesthetiq/shared';
-import { Bell, CalendarClock, CalendarDays, ClipboardList, Inbox, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Receipt, ScrollText, Search, Sofa, Upload, UserCog, Users, X } from 'lucide-react';
+import { Bell, CalendarClock, CalendarDays, ClipboardList, Inbox, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Receipt, ScrollText, Search, Settings2, Sofa, Upload, UserCog, Users, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Monogram } from '@/components/site/brand';
 import { Skeleton } from '@/components/ui/primitives';
-import { api, API_BASE } from '@/lib/api/client';
+import { api } from '@/lib/api/client';
 import { useRequireSession } from '@/lib/api/hooks';
+import { NotificationBell } from '@/components/notifications/notification-center';
 import { isDemo } from '@/lib/site-config';
 import { cn, titleCase } from '@/lib/utils';
 import { loginPathFor, useAuth } from '@/stores/auth-store';
@@ -29,6 +30,9 @@ const ADMIN_NAV: NavItem[] = [
   { href: '/admin/communications', label: 'Communications', Icon: MessageSquare, perm: 'notification:send' },
   { href: '/admin/staff', label: 'Staff', Icon: UserCog, perm: 'user:manage' },
   { href: '/admin/audit', label: 'Audit log', Icon: ScrollText, perm: 'audit:read' },
+  { href: '/admin/doctor-schedules', label: 'Doctor schedules', Icon: CalendarDays, perm: 'appointment:read' },
+  { href: '/admin/settings', label: 'Clinic settings', Icon: Settings2, perm: 'settings:manage' },
+  { href: '/admin/notifications', label: 'Notifications', Icon: Bell },
 ];
 
 /** Doctor portal: own diary, own requests, phone lookup, patient records. */
@@ -37,10 +41,14 @@ const DOCTOR_NAV: NavItem[] = [
   { href: '/doctor/requests', label: 'Visit requests', Icon: Inbox },
   { href: '/doctor/appointments', label: 'Appointments', Icon: CalendarClock },
   { href: '/doctor/patients', label: 'Patients', Icon: Users },
+  { href: '/doctor/notifications', label: 'Notifications', Icon: Bell },
 ];
 
 /** Nurse portal: identify the patient and upload documents — nothing else. */
-const NURSE_NAV: NavItem[] = [{ href: '/nurse', label: 'Upload documents', Icon: Upload }];
+const NURSE_NAV: NavItem[] = [
+  { href: '/nurse', label: 'Upload documents', Icon: Upload },
+  { href: '/nurse/notifications', label: 'Notifications', Icon: Bell },
+];
 
 const AREAS = {
   admin: { nav: ADMIN_NAV, home: '/admin', label: 'Dental OS', search: '/admin/patients' },
@@ -48,49 +56,6 @@ const AREAS = {
   nurse: { nav: NURSE_NAV, home: '/nurse', label: 'Nurse', search: null },
 } as const;
 export type StaffArea = keyof typeof AREAS;
-
-interface AdminEvent {
-  type: string;
-  title: string;
-  body?: string;
-  link?: string;
-  at: string;
-}
-
-/** Live admin feed over SSE (fetch-based so the bearer token can be sent). */
-function useAdminEvents(enabled: boolean) {
-  const [events, setEvents] = useState<AdminEvent[]>([]);
-  useEffect(() => {
-    if (!enabled || isDemo) return;
-    const ctrl = new AbortController();
-    (async () => {
-      try {
-        const res = await fetch(`${API_BASE}/admin/events`, {
-          headers: { authorization: `Bearer ${useAuth.getState().accessToken}`, accept: 'text/event-stream' },
-          signal: ctrl.signal,
-        });
-        const reader = res.body?.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        while (reader) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const chunks = buffer.split('\n\n');
-          buffer = chunks.pop() ?? '';
-          for (const chunk of chunks) {
-            const data = chunk.split('\n').find((l) => l.startsWith('data:'));
-            if (data) setEvents((e) => [JSON.parse(data.slice(5)) as AdminEvent, ...e].slice(0, 30));
-          }
-        }
-      } catch {
-        /* reconnect on next mount */
-      }
-    })();
-    return () => ctrl.abort();
-  }, [enabled]);
-  return events;
-}
 
 export function AdminShell({ children }: { children: ReactNode }) {
   return <StaffShell area="admin">{children}</StaffShell>;
@@ -103,9 +68,7 @@ export function StaffShell({ children, area }: { children: ReactNode; area: Staf
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [bellOpen, setBellOpen] = useState(false);
   const [q, setQ] = useState('');
-  const events = useAdminEvents(ready && !!user && can(user.role, 'appointment:read'));
 
   useEffect(() => setOpen(false), [pathname]);
 
@@ -192,26 +155,7 @@ export function StaffShell({ children, area }: { children: ReactNode; area: Staf
           )}
           <div className="ml-auto flex items-center gap-3">
             {isDemo && <span className="hidden rounded-full bg-champagne-200 px-3 py-1 text-xs font-semibold text-champagne-700 sm:inline">Demo data</span>}
-            <div className="relative">
-              <button type="button" onClick={() => setBellOpen((v) => !v)} className="relative grid size-10 place-items-center rounded-full bg-white shadow-soft" aria-label={`Notifications (${events.length})`} aria-expanded={bellOpen}>
-                <Bell className="size-4" />
-                {events.length > 0 && <span className="absolute top-1.5 right-1.5 size-2.5 rounded-full bg-danger ring-2 ring-white" />}
-              </button>
-              {bellOpen && (
-                <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-white p-2 shadow-lift">
-                  {events.length === 0 ? (
-                    <p className="p-4 text-sm text-ink-400">{isDemo ? 'Live alerts stream from the API in production.' : 'No new alerts.'}</p>
-                  ) : (
-                    events.map((e, i) => (
-                      <Link key={i} href={e.link ?? cfg.home} className="block rounded-xl p-3 hover:bg-porcelain-100" onClick={() => setBellOpen(false)}>
-                        <p className="text-sm font-medium text-ink-900">{e.title}</p>
-                        {e.body && <p className="text-xs text-ink-500">{e.body}</p>}
-                      </Link>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
+            <NotificationBell allHref={`${cfg.home}/notifications`} />
           </div>
         </header>
         <main id="main" className="px-4 py-8 sm:px-8">

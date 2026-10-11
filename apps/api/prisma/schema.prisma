@@ -123,6 +123,10 @@ enum NotificationChannel {
 
 enum NotificationStatus {
   QUEUED
+  /// handed to the provider right now
+  SENDING
+  /// a temporary failure; another attempt is scheduled
+  RETRY_SCHEDULED
   SENT
   DELIVERED
   READ
@@ -261,6 +265,7 @@ model User {
   doctor         Doctor?
   staffProfile   StaffProfile?
   sessions       Session[]
+  inbox          InAppNotification[]
   passwordResets PasswordReset[]
   auditLogs      AuditLog[]
   clinicalNotes  ClinicalNote[]
@@ -272,20 +277,20 @@ model User {
 
 /// Refresh-token sessions with rotation + reuse detection (token family).
 model Session {
-  id        String    @id @default(cuid())
-  userId    String
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// sha256 of the opaque refresh token
-  tokenHash String    @unique
-  familyId  String
-  userAgent String?
-  ip        String?
-  expiresAt DateTime  @db.Timestamptz(3)
-  rotatedAt DateTime? @db.Timestamptz(3)
+  tokenHash   String    @unique
+  familyId    String
+  userAgent   String?
+  ip          String?
+  expiresAt   DateTime  @db.Timestamptz(3)
+  rotatedAt   DateTime? @db.Timestamptz(3)
   /// true once the one-time sign-in code was verified (carried across refreshes)
   mfaVerified Boolean   @default(false)
-  revokedAt DateTime? @db.Timestamptz(3)
-  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
 
   @@index([userId])
   @@index([familyId])
@@ -411,6 +416,7 @@ model Doctor {
   timeBlocks      TimeBlock[]
   holidays        Holiday[]
   appointments    Appointment[]
+  dailyDigests    DoctorDailyDigest[]
   visitRequests   VisitRequest[]
   treatmentPlans  TreatmentPlan[]
   prescriptions   Prescription[]
@@ -645,6 +651,7 @@ model Appointment {
   prescriptions Prescription[]
   files         MedicalFile[]
   notifications Notification[]
+  reminders     AppointmentReminder[]
   visitRequest  VisitRequest?
 
   @@index([doctorId, startsAt])
@@ -1051,27 +1058,28 @@ model EmiInstallment {
 // ─────────────────────────── Notifications ───────────────────────────
 
 model Notification {
-  id                String              @id @default(cuid())
+  id                String                @id @default(cuid())
   patientId         String?
-  patient           Patient?            @relation(fields: [patientId], references: [id])
+  patient           Patient?              @relation(fields: [patientId], references: [id])
   appointmentId     String?
-  appointment       Appointment?        @relation(fields: [appointmentId], references: [id])
+  appointment       Appointment?          @relation(fields: [appointmentId], references: [id])
   userId            String?
   channel           NotificationChannel
   template          String
   recipient         String
   payload           Json
-  status            NotificationStatus  @default(QUEUED)
+  status            NotificationStatus    @default(QUEUED)
   provider          String?
   providerMessageId String?
   error             String?
-  attempts          Int                 @default(0)
+  attempts          Int                   @default(0)
   /// idempotency key, e.g. reminder:apt_123:24h:WHATSAPP
-  dedupeKey         String?             @unique
-  scheduledFor      DateTime?           @db.Timestamptz(3)
-  sentAt            DateTime?           @db.Timestamptz(3)
-  deliveredAt       DateTime?           @db.Timestamptz(3)
-  createdAt         DateTime            @default(now()) @db.Timestamptz(3)
+  dedupeKey         String?               @unique
+  scheduledFor      DateTime?             @db.Timestamptz(3)
+  sentAt            DateTime?             @db.Timestamptz(3)
+  deliveredAt       DateTime?             @db.Timestamptz(3)
+  createdAt         DateTime              @default(now()) @db.Timestamptz(3)
+  attemptLog        NotificationAttempt[]
 
   @@index([patientId, createdAt])
   @@index([status, createdAt])
@@ -1293,4 +1301,94 @@ model VisitRequest {
   @@index([status, date])
   @@index([patientId, status])
   @@map("visit_requests")
+}
+
+/// Persistent, per-user in-app notification (the live stream only signals; this is the record).
+model InAppNotification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// e.g. appointment.confirmed, reminder, document.released
+  type      String
+  title     String
+  body      String?
+  /// in-app path to open, e.g. /portal/appointments
+  link      String?
+  /// one notification per (event, user)
+  dedupeKey String?   @unique
+  readAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+  @@map("in_app_notifications")
+}
+
+/// One delivery attempt of an external message (WhatsApp / SMS / email).
+model NotificationAttempt {
+  id                String       @id @default(cuid())
+  notificationId    String
+  notification      Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  attempt           Int
+  /// SENT | SKIPPED | FAILED | RETRY_SCHEDULED
+  outcome           String
+  provider          String?
+  providerMessageId String?
+  error             String?
+  startedAt         DateTime     @default(now()) @db.Timestamptz(3)
+  finishedAt        DateTime?    @db.Timestamptz(3)
+
+  @@index([notificationId])
+  @@map("notification_attempts")
+}
+
+enum ReminderRecipient {
+  PATIENT
+  DOCTOR
+}
+
+enum ReminderStatus {
+  PENDING
+  PROCESSING
+  SENT
+  SKIPPED
+  CANCELLED
+  FAILED
+}
+
+/// Durable appointment reminder (N hours before the confirmed start). Survives restarts and
+/// deploys; invalidated when the appointment is cancelled or moved; one row per
+/// (appointment, recipient, start time) via idempotencyKey.
+model AppointmentReminder {
+  id                  String            @id @default(cuid())
+  appointmentId       String
+  appointment         Appointment       @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  recipient           ReminderRecipient
+  /// the confirmed start this reminder was computed from (a reschedule makes it obsolete)
+  appointmentStartsAt DateTime          @db.Timestamptz(3)
+  dueAt               DateTime          @db.Timestamptz(3)
+  status              ReminderStatus    @default(PENDING)
+  idempotencyKey      String            @unique
+  attempts            Int               @default(0)
+  note                String?
+  processedAt         DateTime?         @db.Timestamptz(3)
+  createdAt           DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @db.Timestamptz(3)
+
+  @@index([status, dueAt])
+  @@index([appointmentId])
+  @@map("appointment_reminders")
+}
+
+/// The doctor's daily schedule summary: at most one per doctor per clinic-local date.
+model DoctorDailyDigest {
+  id               String   @id @default(cuid())
+  doctorId         String
+  doctor           Doctor   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  date             DateTime @db.Date
+  appointmentCount Int
+  sentAt           DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([doctorId, date])
+  @@map("doctor_daily_digests")
 }

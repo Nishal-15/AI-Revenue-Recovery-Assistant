@@ -30,7 +30,7 @@ import { ADMIN_EVENTS_CHANNEL } from './notifications.constants';
 import { NotificationsService, type AdminEvent } from './notifications.service';
 
 const listQuery = z.object({
-  status: z.enum(['QUEUED', 'SENT', 'DELIVERED', 'READ', 'FAILED', 'SKIPPED']).optional(),
+  status: z.enum(['QUEUED', 'SENDING', 'RETRY_SCHEDULED', 'SENT', 'DELIVERED', 'READ', 'FAILED', 'SKIPPED']).optional(),
   channel: z.enum(['WHATSAPP', 'SMS', 'EMAIL', 'IN_APP']).optional(),
   patientId: z.string().optional(),
   take: z.coerce.number().int().min(1).max(200).default(50),

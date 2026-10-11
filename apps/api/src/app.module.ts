@@ -10,6 +10,8 @@ import { JwtAuthGuard, PermissionsGuard } from './common/guards';
 import { redisEnabled } from './config/env';
 import { bullConnection } from './config/redis-connection';
 import { JobsService } from './jobs/jobs.service';
+import { NotificationJobs } from './modules/notifications/reminders';
+import { SettingsModule } from './modules/settings/settings.module';
 import { AiModule } from './modules/ai/ai.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AppointmentsModule } from './modules/appointments/appointments.module';
@@ -67,6 +69,7 @@ import { REDIS, RedisModule } from './redis/redis.module';
     AiModule,
     PortalModule,
     VisitRequestsModule,
+    SettingsModule,
     CmsModule,
     HealthModule,
   ],
@@ -77,7 +80,8 @@ import { REDIS, RedisModule } from './redis/redis.module';
     { provide: APP_GUARD, useClass: PermissionsGuard },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
     // Without a separate worker (no Redis), retention / EMI / model jobs run in the API process.
-    ...(redisEnabled() ? [] : [JobsService]),
+    // Scheduled jobs run here only without Redis; with Redis they run in the worker process.
+    ...(redisEnabled() ? [] : [JobsService, NotificationJobs]),
   ],
 })
 export class AppModule {}

@@ -5,7 +5,9 @@ import type { AuthUser } from '../../common/auth-user';
 import { env } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AppointmentsService } from '../appointments/appointments.service';
+import { InboxService } from '../notifications/inbox';
 import { formatWhen, NotificationsService } from '../notifications/notifications.service';
+import { SettingsService } from '../settings/settings.module';
 import { AvailabilityService } from '../scheduling/availability.service';
 
 const OPEN: VisitRequestStatus[] = ['PENDING', 'ALTERNATIVES_OFFERED'];
@@ -39,7 +41,19 @@ export class VisitRequestsService {
     private readonly availability: AvailabilityService,
     private readonly appointments: AppointmentsService,
     private readonly notifications: NotificationsService,
+    private readonly inbox: InboxService,
+    private readonly settings: SettingsService,
   ) {}
+
+  /** In-app: the requested doctor (or every doctor offering the treatment) and Super Admins. */
+  private async inboxClinic(r: RequestRow, title: string, key: string) {
+    const body = `${r.patient.firstName} ${r.patient.lastName} · ${r.service.name} · ${this.dayLabel(this.dateISO(r.date))} (${DAY_PERIOD_LABELS[r.period].label.toLowerCase()})`;
+    const doctors = r.doctorId
+      ? await this.prisma.doctor.findMany({ where: { id: r.doctorId }, select: { userId: true } })
+      : await this.prisma.doctor.findMany({ where: { services: { some: { serviceId: r.serviceId } }, user: { status: 'ACTIVE' } }, select: { userId: true } });
+    for (const d of doctors) await this.inbox.notifyUser(d.userId, { type: 'visit-request', title, body, link: `/doctor/requests?focus=${r.id}`, dedupeKey: key });
+    await this.inbox.notifyRoles(['SUPER_ADMIN'], { type: 'visit-request', title, body, link: `/admin/requests?focus=${r.id}`, dedupeKey: key });
+  }
 
   // ── helpers ────────────────────────────────────────────────────────────
   private tz() {
@@ -134,6 +148,14 @@ export class VisitRequestsService {
     const today = localDateISO(new Date(), this.tz());
     if (input.date < today) throw new BadRequestException('Please choose today or a later date');
     if (input.date > addDaysISO(today, VISIT_REQUEST_MAX_DAYS_AHEAD)) throw new BadRequestException(`Requests can be made up to ${VISIT_REQUEST_MAX_DAYS_AHEAD} days ahead`);
+    // Optional same-day cutoff (clinic setting; none by default — the online lead time still applies).
+    const cutoff = (await this.settings.get()).booking.sameDayCutoff;
+    if (input.date === today && cutoff) {
+      const [h, m] = cutoff.split(':').map(Number);
+      if (localMinuteOfDay(new Date(), this.tz()) >= h! * 60 + m!) {
+        throw new BadRequestException({ code: 'SAME_DAY_CLOSED', message: `Same-day requests close at ${cutoff}. Please choose a later date.` });
+      }
+    }
 
     const open = await this.prisma.visitRequest.count({ where: { patientId: actor.patientId, status: { in: OPEN } } });
     if (open >= VISIT_REQUEST_MAX_OPEN) throw new ConflictException('You already have several requests waiting. We’ll be in touch shortly — or cancel one to make a new request.');
@@ -159,6 +181,8 @@ export class VisitRequestsService {
     });
     void this.notifyPatient('visit_request_received', created, this.messageData(created), `visit-received:${created.id}`);
     void this.alertClinic(created, `New visit request · ${created.service.name}`);
+    void this.inbox.notifyUser(actor.id, { type: 'visit-request.submitted', title: 'Request received', body: `${created.service.name} · ${this.dayLabel(input.date)} (${DAY_PERIOD_LABELS[input.period].label.toLowerCase()}). We’ll confirm the exact time shortly.`, link: '/portal/appointments', dedupeKey: `visit-received:${created.id}` });
+    void this.inboxClinic(created, 'New visit request', `visit-new:${created.id}`);
     return this.present(created);
   }
 
@@ -189,6 +213,7 @@ export class VisitRequestsService {
     const notes = [r.patientNotes, note ? `None of the offered times suit me: ${note}` : 'None of the offered times suit me.'].filter(Boolean).join('\n');
     const updated = await this.prisma.visitRequest.update({ where: { id }, data: { status: 'PENDING', patientNotes: notes.slice(0, 1000), offeredOptions: Prisma.DbNull }, include });
     void this.alertClinic(updated, `Patient asked for other times · ${updated.service.name}`);
+    void this.inboxClinic(updated, 'Patient asked for other times', `visit-reopen:${updated.id}:${updated.updatedAt.getTime()}`);
     return this.present(updated);
   }
 
@@ -275,6 +300,8 @@ export class VisitRequestsService {
     const names = await this.doctorNames(options.map((o) => o.doctorId));
     const lines = options.map((o) => `• ${formatWhen(new Date(o.start))} with ${names.get(o.doctorId) ?? 'our doctor'}`).join('\n');
     void this.notifyPatient('visit_request_alternatives', updated, this.messageData(updated, { options: lines, message: message ?? '' }), `visit-alternatives:${id}:${updated.updatedAt.getTime()}`);
+    const patientUser = await this.prisma.patient.findUnique({ where: { id: updated.patientId }, select: { userId: true } });
+    void this.inbox.notifyUser(patientUser?.userId, { type: 'visit-request.alternatives', title: 'Please choose a time', body: 'The doctor is fully booked at the time you asked for. We’ve offered other available times.', link: '/portal/appointments', dedupeKey: `visit-alternatives:${id}:${updated.updatedAt.getTime()}` });
     return this.present(updated);
   }
 
@@ -285,6 +312,8 @@ export class VisitRequestsService {
     if (!res.count) throw new ConflictException('This request has already been handled');
     const updated = await this.get(id);
     void this.notifyPatient('visit_request_declined', updated, this.messageData(updated, { message: reason, link: `${env().APP_URL}/portal/book` }), `visit-declined:${id}`);
+    const pu = await this.prisma.patient.findUnique({ where: { id: updated.patientId }, select: { userId: true } });
+    void this.inbox.notifyUser(pu?.userId, { type: 'visit-request.declined', title: 'About your visit request', body: 'We’re sorry — we couldn’t arrange this visit. You can send a new request any time.', link: '/portal/book', dedupeKey: `visit-declined:${id}` });
     return this.present(updated);
   }
 

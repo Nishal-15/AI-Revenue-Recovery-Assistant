@@ -69,6 +69,10 @@ export function VisitRequestForm() {
     return map;
   }, [avail.data]);
   const days = Array.from({ length: DAYS_SHOWN }, (_, i) => addDaysISO(today, i));
+  // Optional clinic rule: same-day requests close at a set time (the API enforces it too).
+  const booking = useApiQuery<{ sameDayCutoff: string | null }>(['settings', 'booking'], '/settings/booking', { staleTime: 5 * 60_000 });
+  const cutoff = booking.data?.sameDayCutoff;
+  const sameDayClosed = !!cutoff && localMinuteOfDay(new Date(), CLINIC_TZ) >= Number(cutoff.slice(0, 2)) * 60 + Number(cutoff.slice(3, 5));
   const noDoctors = !!avail.data && avail.data.doctors.length === 0;
   const canNext = [!!serviceId, true, !!date && !!period, true][step];
 
@@ -228,11 +232,12 @@ export function VisitRequestForm() {
                   Online requests aren’t open for this treatment yet. Please call or WhatsApp the clinic and we’ll gladly arrange a visit.
                 </p>
               )}
+              {sameDayClosed && <p className="mt-4 text-sm text-ink-500">Same-day requests close at {cutoff}. Please choose a later date.</p>}
               {avail.data && !noDoctors && (
                 <div className="mt-5 flex gap-2 overflow-x-auto pb-2" role="radiogroup" aria-label="Day">
                   {days.map((d) => {
                     const c = capacity.get(d);
-                    const free = c ? c.MORNING + c.AFTERNOON + c.EVENING : 0;
+                    const free = d === today && sameDayClosed ? 0 : c ? c.MORNING + c.AFTERNOON + c.EVENING : 0;
                     const selected = d === date;
                     return (
                       <button

@@ -24,6 +24,8 @@ export const TEMPLATE_KEYS = [
   'appointment_rescheduled',
   'appointment_cancelled',
   'appointment_reminder',
+  'doctor_reminder',
+  'doctor_daily_schedule',
   'payment_receipt',
   'invoice_issued',
   'prescription_issued',
@@ -51,7 +53,9 @@ export const CHANNEL_MATRIX: Record<TemplateKey, NotificationChannel[]> = {
   appointment_rejected: ['WHATSAPP', 'SMS', 'EMAIL'],
   appointment_rescheduled: ['WHATSAPP', 'SMS', 'EMAIL'],
   appointment_cancelled: ['WHATSAPP', 'SMS', 'EMAIL'],
-  appointment_reminder: ['WHATSAPP', 'SMS'],
+  appointment_reminder: ['WHATSAPP', 'SMS', 'EMAIL'],
+  doctor_reminder: ['WHATSAPP', 'EMAIL'],
+  doctor_daily_schedule: ['WHATSAPP', 'EMAIL'],
   payment_receipt: ['WHATSAPP', 'EMAIL'],
   invoice_issued: ['EMAIL'],
   prescription_issued: ['EMAIL'],
@@ -178,20 +182,48 @@ export const TEMPLATES: Record<TemplateKey, TemplateDef> = {
       text: (d) => `Dear ${d.firstName},\n\nYour appointment on ${d.when} has been cancelled. ${d.reason ?? ''}\n\nBook again any time: ${d.link}`,
     },
   },
+  /*
+   * Patient reminder (default 16 h before the confirmed time). d.when is computed in clinic time:
+   * "today at 10:00 am", "tomorrow at 10:00 am" or "on Mon, 20 Oct at 10:00 am".
+   */
   appointment_reminder: {
     whatsapp: {
-      name: 'appointment_reminder_v1',
+      name: 'appointment_reminder_v2',
       language: 'en',
-      params: (d) => [d.firstName, d.service, d.when, d.doctor],
+      params: (d) => [d.firstName, d.when, d.service, d.doctor],
       quickReply: true, // buttons: "Confirm" / "Reschedule"
     },
     sms: {
-      text: (d) =>
-        `aesthetiq reminder: ${d.service} with ${d.doctor} ${d.relative} (${d.when}). Reply C to confirm or call ${d.phone}.`,
+      text: (d) => `aesthetiq: Hello ${d.firstName}, a reminder that your appointment is ${d.when}. Please contact the clinic${d.phone ? ` on ${d.phone}` : ''} if you need assistance.`,
     },
     email: {
-      subject: (d) => `Reminder · ${d.service} ${d.relative}`,
-      text: (d) => `Dear ${d.firstName},\n\nA gentle reminder of your ${d.service} with ${d.doctor} ${d.relative} — ${d.when}.\n\n${d.location}\n\nNeed to change it? ${d.link}`,
+      subject: (d) => `Reminder: your appointment ${d.when}`,
+      text: (d) =>
+        `Hello ${d.firstName},\n\nThis is a reminder that your appointment at äesthetiq foundation is scheduled ${d.when}.\n\n${d.service} with ${d.doctor}\n${d.location}\n\nPlease contact the clinic${d.phone ? ` on ${d.phone}` : ''} if you need assistance or would like to reschedule: ${d.link}\n\nThank you.`,
+    },
+  },
+  /* Doctor reminder (same lead time). No clinical details. */
+  doctor_reminder: {
+    whatsapp: {
+      name: 'doctor_appointment_reminder_v1',
+      language: 'en',
+      params: (d) => [d.doctor, d.patient, d.patientCode, d.when, d.service],
+    },
+    email: {
+      subject: (d) => `Upcoming: ${d.patient} ${d.when}`,
+      text: (d) => `${d.doctor},\n\nUpcoming appointment ${d.when}:\n${d.patient} (${d.patientCode}) — ${d.service}\n\nYour schedule: ${d.link}`,
+    },
+  },
+  /* Doctor's daily summary. WhatsApp params can't contain line breaks, so the list is joined with "; ". */
+  doctor_daily_schedule: {
+    whatsapp: {
+      name: 'doctor_daily_schedule_v1',
+      language: 'en',
+      params: (d) => [d.doctor, d.date, d.count, d.summary],
+    },
+    email: {
+      subject: (d) => `Your schedule for ${d.date}: ${d.count} patient${d.count === '1' ? '' : 's'}`,
+      text: (d) => `${d.doctor},\n\nYour appointments for ${d.date}:\n\n${d.lines}\n\nOpen your schedule: ${d.link}`,
     },
   },
   payment_receipt: {

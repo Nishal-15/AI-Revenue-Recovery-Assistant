@@ -1,6 +1,6 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { doctorName, type NotificationChannel, REMINDER_OFFSETS_HOURS } from '@aesthetiq/shared';
+import { doctorName, type NotificationChannel } from '@aesthetiq/shared';
 import { NotificationSender } from './notification-sender';
 import { Prisma } from '@prisma/client';
 import type { Queue } from 'bullmq';
@@ -8,7 +8,7 @@ import type Redis from 'ioredis';
 import { env } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
 import { REDIS } from '../../redis/redis.module';
-import { ADMIN_EVENTS_CHANNEL, JOB_REMINDER, JOB_SEND, NOTIFICATIONS_QUEUE } from './notifications.constants';
+import { ADMIN_EVENTS_CHANNEL, JOB_SEND, NOTIFICATIONS_QUEUE } from './notifications.constants';
 import { CHANNEL_MATRIX, TEMPLATES, type TemplateData, type TemplateKey } from './templates';
 
 export interface DispatchInput {
@@ -110,25 +110,27 @@ export class NotificationsService {
       if (channel === 'WHATSAPP' && def.whatsapp && input.optIns?.whatsapp !== false) recipient = input.recipients.phone;
       if (!recipient) continue;
 
-      try {
-        const n = await this.prisma.notification.create({
-          data: {
-            channel,
-            template: input.template,
-            recipient,
-            payload: input.data,
-            patientId: input.patientId,
-            appointmentId: input.appointmentId,
-            userId: input.userId,
-            dedupeKey: input.dedupeKey ? `${input.dedupeKey}:${channel}` : undefined,
-          },
-        });
-        await this.enqueueOrSend(n.id);
-        queued++;
-      } catch (err) {
-        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') continue; // already sent
-        throw err;
+      const data = {
+        channel,
+        template: input.template,
+        recipient,
+        payload: input.data,
+        patientId: input.patientId,
+        appointmentId: input.appointmentId,
+        userId: input.userId,
+        dedupeKey: input.dedupeKey ? `${input.dedupeKey}:${channel}` : undefined,
+      };
+      let id: string;
+      if (data.dedupeKey) {
+        // Idempotent insert (ON CONFLICT DO NOTHING): a repeat of the same event creates nothing.
+        const res = await this.prisma.notification.createMany({ data: [data], skipDuplicates: true });
+        if (!res.count) continue; // already sent
+        id = (await this.prisma.notification.findUniqueOrThrow({ where: { dedupeKey: data.dedupeKey }, select: { id: true } })).id;
+      } else {
+        id = (await this.prisma.notification.create({ data, select: { id: true } })).id;
       }
+      await this.enqueueOrSend(id);
+      queued++;
     }
     return queued;
   }
@@ -151,44 +153,6 @@ export class NotificationsService {
     });
   }
 
-  /** Delayed jobs at T-48h, T-24h, T-2h. The start time is part of the job id so reschedules never fire stale reminders. */
-  async scheduleReminders(appointment: { id: string; startsAt: Date }) {
-    if (!this.queue) return; // direct mode: ReminderSweeper sends reminders from the database
-    const now = Date.now();
-    for (const hours of REMINDER_OFFSETS_HOURS) {
-      const fireAt = appointment.startsAt.getTime() - hours * 3_600_000;
-      const delay = fireAt - now;
-      if (delay <= 60_000) continue;
-      await this.queue.add(
-        JOB_REMINDER,
-        { appointmentId: appointment.id, offsetHours: hours, startsAt: appointment.startsAt.toISOString() },
-        {
-          jobId: this.reminderJobId(appointment.id, hours, appointment.startsAt),
-          delay,
-          attempts: 3,
-          backoff: { type: 'exponential', delay: 60_000 },
-          removeOnComplete: true,
-          removeOnFail: 1000,
-        },
-      );
-    }
-  }
-
-  async cancelReminders(appointment: { id: string; startsAt: Date }) {
-    if (!this.queue) return; // sweeper re-checks status and start time before sending
-    for (const hours of REMINDER_OFFSETS_HOURS) {
-      try {
-        await this.queue.remove(this.reminderJobId(appointment.id, hours, appointment.startsAt));
-      } catch (err) {
-        this.logger.warn(`Could not remove reminder job: ${String(err)}`);
-      }
-    }
-  }
-
-  private reminderJobId(id: string, hours: number, startsAt: Date) {
-    return `reminder-${id}-${hours}h-${startsAt.getTime()}`;
-  }
-
   /** Real-time feed for the admin dashboard (SSE fan-out via Redis pub/sub). */
   async publishAdminEvent(event: Omit<AdminEvent, 'at'>) {
     await this.redis.publish(ADMIN_EVENTS_CHANNEL, JSON.stringify({ ...event, at: new Date().toISOString() }));
@@ -198,29 +162,5 @@ export class NotificationsService {
     await this.prisma.notification.update({ where: { id: notificationId }, data: { status: 'QUEUED', error: null } });
     await this.enqueueOrSend(notificationId);
     return { ok: true };
-  }
-
-  /**
-   * Sends one appointment reminder if it is still relevant: the appointment must
-   * still be CONFIRMED at the same start time. Idempotent via dedupeKey.
-   * Returns false when the reminder is stale.
-   */
-  async sendReminder(appointmentId: string, offsetHours: number, startsAtIso: string): Promise<boolean> {
-    const a = await this.loadAppointment(appointmentId);
-    if (!a || a.status !== 'CONFIRMED' || a.startsAt.toISOString() !== startsAtIso) return false;
-    const hoursLeft = (a.startsAt.getTime() - Date.now()) / 3_600_000;
-    const relative = hoursLeft >= 30 ? 'in 2 days' : hoursLeft >= 6 ? 'tomorrow' : 'in a couple of hours';
-    const channels: NotificationChannel[] = offsetHours >= 48 ? ['WHATSAPP', 'SMS', 'EMAIL'] : ['WHATSAPP', 'SMS'];
-    await this.dispatch({
-      template: 'appointment_reminder',
-      data: appointmentTemplateData(a, { relative, phone: env().CLINIC_PHONE }),
-      recipients: { email: a.patient.email, phone: a.patient.phone },
-      optIns: { whatsapp: a.patient.whatsappOptIn, sms: a.patient.smsOptIn, email: a.patient.emailOptIn },
-      channels,
-      patientId: a.patientId,
-      appointmentId: a.id,
-      dedupeKey: `reminder:${a.id}:${offsetHours}h:${a.startsAt.getTime()}`,
-    });
-    return true;
   }
 }
