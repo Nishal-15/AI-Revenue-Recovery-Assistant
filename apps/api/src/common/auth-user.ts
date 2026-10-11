@@ -12,6 +12,8 @@ export interface AccessTokenClaims {
   sid: string;
   /** true once the user passed (or doesn't need) a second factor */
   mfa: boolean;
+  /** issued-at in milliseconds (JWT iat is only whole seconds) — used for instant revocation */
+  ims?: number;
 }
 
 export interface AuthUser {

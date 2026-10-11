@@ -200,6 +200,7 @@ async function main() {
   const patientToken = reg.data?.accessToken;
 
   // Session rules: absolute lifetime (patients 14 days), refresh never extends it, foreign origins refused.
+  let patientBToken;
   {
     const res = await fetch(`${API}/auth/register`, {
       method: 'POST',
@@ -208,6 +209,7 @@ async function main() {
     });
     const setCookie = res.headers.get('set-cookie') ?? '';
     const cookie = setCookie.split(';')[0];
+    patientBToken = (await res.json().catch(() => ({})))?.accessToken;
     const expires = new Date(/Expires=([^;]+)/i.exec(setCookie)?.[1] ?? 0).getTime();
     const days = (expires - Date.now()) / 86_400_000;
     check('Session: refresh cookie is HttpOnly + SameSite=Strict, scoped to /api/v1/auth', /HttpOnly/i.test(setCookie) && /SameSite=Strict/i.test(setCookie) && /Path=\/api\/v1\/auth/i.test(setCookie));
@@ -399,7 +401,8 @@ async function main() {
     const nurseOpen = await raw(nurse, `/files/${up.data?.id}/content`);
     check('Files: nurse cannot open or download a file (403)', nurseOpen.status === 403);
     const nurseTimeline = await call('GET', `/patients/${pA.data.id}/timeline`, { token: nurse });
-    check("Files: nurse's view of the record shows no files", nurseTimeline.status === 200 && Array.isArray(nurseTimeline.data?.files) && nurseTimeline.data.files.length === 0);
+    check('Nurse: cannot read the clinical record/timeline (403)', nurseTimeline.status === 403);
+    check('Nurse: cannot open a patient profile (403)', (await call('GET', `/patients/${pA.data.id}`, { token: nurse })).status === 403);
 
     const upPdf = await upload(admin.token, { patientId: pA.data.id, kind: 'REPORT' }, pdf, 'cbc.pdf', 'application/pdf');
     check('Files: Super Admin uploads a lab report (PDF)', upPdf.status === 201);
@@ -429,6 +432,65 @@ async function main() {
     }
   }
 
+  // ── 5c-2. Documents: identification, idempotency, release, archive, patient ownership ─
+  if (nurse && doctorToken && patientToken && patientBToken) {
+    const ident = await call('GET', `/patients/identify?q=${encodeURIComponent(`Alpha ${tag}`)}`, { token: nurse });
+    const hit = ident.data?.[0] ?? {};
+    check('Nurse: identifies a patient with minimal data only', ident.status === 200 && hit.patientCode && hit.phoneLast4 && !('phone' in hit) && !('email' in hit) && !('dateOfBirth' in hit), JSON.stringify(Object.keys(hit)));
+    check('Nurse: no full patient search (403)', (await call('GET', `/patients/search?q=E2E`, { token: nurse })).status === 403);
+    check('Nurse: no appointment lists or doctor schedules (403)', (await call('GET', '/appointments', { token: nurse })).status === 403 && (await call('GET', '/appointments/day', { token: nurse })).status === 403);
+
+    const key = crypto.randomUUID();
+    const first = await upload(nurse, { patientId: pA.data.id, kind: 'CASE_SHEET', uploadKey: key }, pdf, 'case-sheet.pdf', 'application/pdf');
+    const again = await upload(nurse, { patientId: pA.data.id, kind: 'CASE_SHEET', uploadKey: key }, pdf, 'case-sheet.pdf', 'application/pdf');
+    check('Documents: a repeated submission returns the same record (no duplicate)', first.status === 201 && again.status === 201 && first.data?.id === again.data?.id && again.data?.duplicate === true);
+    const receipts = await call('GET', `/files/uploads/mine?patientId=${pA.data.id}`, { token: nurse });
+    const rec = receipts.data?.find?.((r) => r.id === first.data?.id) ?? {};
+    check('Nurse: sees upload metadata to verify it, nothing more', receipts.status === 200 && rec.fileName === 'case-sheet.pdf' && !('s3Key' in rec) && !('sha256' in rec), JSON.stringify(Object.keys(rec)));
+    check('Nurse: cannot release documents (403)', (await call('POST', `/files/${first.data?.id}/release`, { token: nurse, body: { release: true } })).status === 403);
+
+    const pid = reg.data.user.patientId;
+    const doc = await upload(doctorToken, { patientId: pid, kind: 'REPORT', description: 'E2E CBC' }, pdf, 'cbc.pdf', 'application/pdf');
+    check('Documents: doctor uploads for a patient', doc.status === 201);
+    const before = await call('GET', '/me/documents', { token: patientToken });
+    check('Documents: not visible to the patient until released', before.status === 200 && !before.data.some((d) => d.id === doc.data?.id));
+    const rel = await call('POST', `/files/${doc.data?.id}/release`, { token: doctorToken, body: { release: true } });
+    check('Documents: doctor releases it to the patient', rel.status === 201 && rel.data?.visibleToPatient === true, `status ${rel.status}`);
+    const after = await call('GET', '/me/documents', { token: patientToken });
+    check('Documents: patient now sees it in their library', after.data?.some?.((d) => d.id === doc.data?.id && d.kindLabel === 'Lab report'));
+    const own = await raw(patientToken, `/me/documents/${doc.data?.id}/content?download=1`);
+    check('Documents: patient downloads their own released document', own.status === 200 && own.body.equals(pdf) && /^attachment/.test(own.headers.get('content-disposition') ?? ''));
+    check("Security: patient B cannot open patient A's document via the portal route (404)", (await raw(patientBToken, `/me/documents/${doc.data?.id}/content`)).status === 404);
+    check("Security: patient B cannot open patient A's document via the staff route (403)", (await raw(patientBToken, `/files/${doc.data?.id}/content`)).status === 403);
+    check('Security: patient cannot list documents by changing the patient id (403)', (await call('GET', `/files?patientId=${pA.data.id}`, { token: patientToken })).status === 403);
+    check('Security: a made-up document id reveals nothing (404)', (await raw(patientToken, `/me/documents/clx0000000000000000000000/content`)).status === 404);
+    check('Security: patient cannot open an unreleased document of their own (404)', (await raw(patientToken, `/me/documents/${first.data?.id}/content`)).status === 404);
+    check('Security: unauthenticated document access refused (401)', (await fetch(`${API}/files/${doc.data?.id}/content`)).status === 401);
+
+    const arch = await call('POST', `/files/${doc.data?.id}/archive`, { token: admin.token, body: { reason: 'E2E archive test' } });
+    check('Documents: archived instead of deleted', arch.status === 201);
+    const adminList = await call('GET', `/files?patientId=${pid}`, { token: admin.token });
+    const adminAll = await call('GET', `/files?patientId=${pid}&includeArchived=true`, { token: admin.token });
+    check('Documents: archived document leaves the normal list but is retained', !adminList.data.some((d) => d.id === doc.data?.id) && adminAll.data.some((d) => d.id === doc.data?.id && d.archivedAt));
+    check('Documents: archived document is withdrawn from the patient', (await raw(patientToken, `/me/documents/${doc.data?.id}/content`)).status === 404);
+
+    const dayDoc = await call('GET', '/appointments/day', { token: doctorToken });
+    check("Schedule: doctor gets their own day (clinic time)", dayDoc.status === 200 && dayDoc.data?.doctor?.id === docId && dayDoc.data?.timeZone === 'Asia/Kolkata', `${dayDoc.status} ${dayDoc.data?.date}`);
+    if (doctor2Id) check("Security: doctor cannot read another doctor's schedule (403)", (await call('GET', `/appointments/day?doctorId=${doctor2Id}`, { token: doctorToken })).status === 403);
+    check("Security: patient cannot read a doctor's schedule (403)", (await call('GET', `/appointments/day?doctorId=${docId}`, { token: patientToken })).status === 403);
+
+    await call('PATCH', '/me/profile', { token: patientToken, body: { role: 'SUPER_ADMIN', city: 'E2E Escalation' } });
+    const meAfter = await call('GET', '/auth/me', { token: patientToken });
+    check('Security: a patient cannot change their own role', meAfter.data?.role === 'PATIENT', meAfter.data?.role);
+
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const svcOnline = services.find((x) => x.isBookableOnline);
+    const past = await call('POST', '/me/visit-requests', { token: patientToken, body: { serviceId: svcOnline?.id, date: yesterday, period: 'MORNING' } });
+    check('Booking: a past date is rejected by the server (400)', past.status === 400, past.data?.message);
+  } else {
+    check('Documents/security section ran', false, 'missing nurse/doctor/patient tokens');
+  }
+
   // ── 5d. Doctors book in their own diary; patients can't reach removed sections ─
   if (doctorToken && docId) {
     const own = await call('GET', `/scheduling/availability?serviceId=${(services.slice(0, 2).find((x) => x.isBookableOnline) ?? services[0]).id}&doctorId=${docId}&from=${today}&days=14`);
@@ -450,6 +512,12 @@ async function main() {
     check('Portal: patient cannot read invoices (403)', (await call('GET', '/billing/invoices', { token: patientToken })).status === 403);
     const dash = await call('GET', '/me/dashboard', { token: patientToken });
     check('Portal: dashboard has no plans, invoices or files', dash.status === 200 && !('activePlans' in dash.data) && !('outstandingPaise' in dash.data) && !('counts' in dash.data));
+  }
+  if (reception && inviteRec.data?.id) {
+    check('Security: receptionist token works before the change', (await call('GET', '/patients?pageSize=1', { token: reception })).status === 200);
+    await call('PATCH', `/staff/${inviteRec.data.id}`, { token: admin.token, body: { status: 'SUSPENDED' } });
+    const afterSuspend = await call('GET', '/patients?pageSize=1', { token: reception });
+    check('Security: suspending an account cuts off its existing access immediately (401)', afterSuspend.status === 401, `status ${afterSuspend.status}`);
   }
 
   // ── 6. Billing ───────────────────────────────────────────────────────────

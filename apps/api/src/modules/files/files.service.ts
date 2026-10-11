@@ -7,8 +7,9 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { MAX_UPLOAD_BYTES } from '@aesthetiq/shared';
-import type { FileKind } from '@prisma/client';
+import { FILE_KIND_LABELS, MAX_UPLOAD_BYTES } from '@aesthetiq/shared';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Prisma, type FileKind } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
 import { assertPatientAccess } from '../../common/access';
 import type { AuthUser } from '../../common/auth-user';
@@ -22,6 +23,9 @@ import { StorageService } from './storage.service';
  * Patient files: uploaded through the API (content-sniffed, virus-scanned when ClamAV is
  * available, encrypted at rest by StorageService), opened only by roles with file:read.
  */
+/** What an uploader sees after uploading: metadata only. */
+const RECEIPT = { id: true, kind: true, fileName: true, sizeBytes: true, createdAt: true, scanStatus: true, mimeType: true } satisfies Prisma.MedicalFileSelect;
+
 @Injectable()
 export class FilesService {
   private readonly logger = new Logger(FilesService.name);
@@ -30,6 +34,7 @@ export class FilesService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly audit: AuditService,
+    private readonly events: EventEmitter2,
   ) {}
 
   /**
@@ -40,9 +45,18 @@ export class FilesService {
    */
   async uploadDirect(
     file: { buffer: Buffer; originalname: string; size: number } | undefined,
-    input: { patientId: string; kind: FileKind; description?: string; appointmentId?: string },
+    input: { patientId: string; kind: FileKind; description?: string; appointmentId?: string; uploadKey?: string },
     actor: AuthUser,
   ) {
+    // A repeated submission (double click, network retry) returns the original receipt.
+    if (input.uploadKey) {
+      const prior = await this.prisma.medicalFile.findUnique({ where: { uploadKey: input.uploadKey }, select: { ...RECEIPT, uploadedById: true, patientId: true } });
+      if (prior) {
+        if (prior.uploadedById !== actor.id || prior.patientId !== input.patientId) throw new ConflictException('This upload key was already used');
+        const { uploadedById: _u, patientId: _p, ...receipt } = prior;
+        return { ...receipt, duplicate: true };
+      }
+    }
     if (!file?.buffer?.length) throw new BadRequestException('Choose a file to upload');
     if (file.size > MAX_UPLOAD_BYTES) throw new BadRequestException(`Files must be smaller than ${MAX_UPLOAD_BYTES / 1024 / 1024} MB`);
     const patient = await this.prisma.patient.findFirst({ where: { id: input.patientId, deletedAt: null }, select: { id: true } });
@@ -80,48 +94,118 @@ export class FilesService {
 
     const safeName = file.originalname.replace(/[^\w.\- ]/g, '_').slice(-120) || 'upload';
     const key = `patients/${input.patientId}/${input.kind.toLowerCase()}/${randomUUID()}`;
+    // 1) store (encrypted)  2) record. If recording fails, the stored blob is removed — no broken records, no orphans.
     await this.storage.put(key, file.buffer, mimeType);
-    const row = await this.prisma.medicalFile.create({
-      data: {
-        patientId: input.patientId,
-        appointmentId: input.appointmentId,
-        uploadedById: actor.id,
-        kind: input.kind,
-        fileName: safeName,
-        mimeType,
-        sizeBytes: file.size,
-        sha256: createHash('sha256').update(file.buffer).digest('hex'),
-        s3Key: key,
-        description: input.description,
-        scanStatus: 'CLEAN',
-        scannedAt: new Date(),
-        scanDetail,
-        visibleToPatient: false,
-      },
-      select: { id: true, kind: true, fileName: true, sizeBytes: true, createdAt: true },
-    });
+    let row: { id: string; kind: FileKind; fileName: string; sizeBytes: number; createdAt: Date; scanStatus: string; mimeType: string };
+    try {
+      row = await this.prisma.medicalFile.create({
+        data: {
+          patientId: input.patientId,
+          appointmentId: input.appointmentId,
+          uploadedById: actor.id,
+          kind: input.kind,
+          fileName: safeName,
+          mimeType,
+          sizeBytes: file.size,
+          sha256: createHash('sha256').update(file.buffer).digest('hex'),
+          s3Key: key,
+          description: input.description,
+          scanStatus: 'CLEAN',
+          scannedAt: new Date(),
+          scanDetail,
+          visibleToPatient: false,
+          uploadKey: input.uploadKey,
+        },
+        select: RECEIPT,
+      });
+    } catch (err) {
+      await this.storage.delete(key).catch(() => undefined);
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002' && input.uploadKey) {
+        const prior = await this.prisma.medicalFile.findUniqueOrThrow({ where: { uploadKey: input.uploadKey }, select: RECEIPT });
+        return { ...prior, duplicate: true };
+      }
+      throw err;
+    }
+    this.events.emit('document.uploaded', { fileId: row.id, patientId: input.patientId, actorId: actor.id, actorRole: actor.role, kind: row.kind });
     return row;
   }
 
-  /** Decrypted content for viewing/downloading (Super Admin and Doctor only — enforced by the controller). */
-  async content(fileId: string) {
-    const file = await this.prisma.medicalFile.findFirst({ where: { id: fileId, deletedAt: null } });
+  /**
+   * Decrypted content. Staff (Super Admin / Doctor, enforced by the controller) may open any
+   * non-deleted document; a patient only their OWN, RELEASED, non-archived documents — the
+   * ownership check uses the patient id from the session, never one supplied by the client.
+   */
+  async content(fileId: string, actor?: AuthUser) {
+    const file = await this.prisma.medicalFile.findFirst({
+      where: {
+        id: fileId,
+        deletedAt: null,
+        ...(actor?.role === 'PATIENT' ? { patientId: actor.patientId ?? '__none__', visibleToPatient: true, archivedAt: null } : {}),
+      },
+    });
     if (!file) throw new NotFoundException('File not found');
     if (file.scanStatus !== 'CLEAN') throw new ConflictException('This file is still being checked. Try again in a moment.');
     return { file, body: await this.storage.read(file.s3Key) };
   }
 
-  list(patientId: string, actor: AuthUser, kind?: FileKind) {
+  /** Staff document list for one patient (Super Admin / Doctor — enforced by the controller). */
+  async list(patientId: string, actor: AuthUser, kind?: FileKind, includeArchived = false) {
     assertPatientAccess(actor, patientId);
-    return this.prisma.medicalFile.findMany({
-      where: { patientId, kind, deletedAt: null, ...(actor.role === 'PATIENT' ? { visibleToPatient: true, scanStatus: 'CLEAN' } : {}) },
+    const rows = await this.prisma.medicalFile.findMany({
+      where: { patientId, kind, deletedAt: null, ...(includeArchived ? {} : { archivedAt: null }) },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, kind: true, fileName: true, mimeType: true, sizeBytes: true, scanStatus: true, description: true, teeth: true, createdAt: true, takenAt: true },
+      select: {
+        id: true, patientId: true, kind: true, fileName: true, mimeType: true, sizeBytes: true, scanStatus: true, scanDetail: true, description: true,
+        teeth: true, createdAt: true, takenAt: true, appointmentId: true, visibleToPatient: true, releasedAt: true, archivedAt: true, archiveReason: true,
+        uploadedBy: { select: { firstName: true, lastName: true, role: true } },
+      },
+    });
+    return rows.map((r) => ({ ...r, storageId: r.id, kindLabel: FILE_KIND_LABELS[r.kind] }));
+  }
+
+  /** The signed-in patient's released documents (patient id taken from the session). */
+  mine(actor: AuthUser) {
+    return this.prisma.medicalFile
+      .findMany({
+        where: { patientId: actor.patientId ?? '__none__', visibleToPatient: true, archivedAt: null, deletedAt: null, scanStatus: 'CLEAN' },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, kind: true, fileName: true, mimeType: true, sizeBytes: true, description: true, createdAt: true, releasedAt: true },
+      })
+      .then((rows) => rows.map((r) => ({ ...r, kindLabel: FILE_KIND_LABELS[r.kind] })));
+  }
+
+  /** Metadata of the files THIS user uploaded for a patient (nurse upload verification — no contents). */
+  myUploads(patientId: string, actor: AuthUser) {
+    return this.prisma.medicalFile.findMany({
+      where: { patientId, uploadedById: actor.id, deletedAt: null, createdAt: { gte: new Date(Date.now() - 30 * 86_400_000) } },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      select: RECEIPT,
     });
   }
 
-  async softDelete(fileId: string) {
-    await this.prisma.medicalFile.update({ where: { id: fileId }, data: { deletedAt: new Date() } });
+  /** Release to / withdraw from the patient's portal. */
+  async setRelease(fileId: string, release: boolean, actor: AuthUser) {
+    const f = await this.prisma.medicalFile.findFirst({ where: { id: fileId, deletedAt: null } });
+    if (!f) throw new NotFoundException('Document not found');
+    if (f.archivedAt) throw new ConflictException('Archived documents cannot be released');
+    if (f.scanStatus !== 'CLEAN') throw new ConflictException('Only documents that passed the security check can be released');
+    const updated = await this.prisma.medicalFile.update({
+      where: { id: f.id },
+      data: release ? { visibleToPatient: true, releasedAt: new Date(), releasedById: actor.id } : { visibleToPatient: false, releasedAt: null, releasedById: null },
+      select: { id: true, visibleToPatient: true, releasedAt: true },
+    });
+    if (release && !f.visibleToPatient) this.events.emit('document.released', { fileId: f.id, patientId: f.patientId, kind: f.kind });
+    return updated;
+  }
+
+  /** Archive (retention) instead of deleting: hidden from lists and from the patient; contents kept. */
+  async archive(fileId: string, reason: string, actor: AuthUser) {
+    const res = await this.prisma.medicalFile.updateMany({
+      where: { id: fileId, deletedAt: null, archivedAt: null },
+      data: { archivedAt: new Date(), archivedById: actor.id, archiveReason: reason, visibleToPatient: false },
+    });
+    if (!res.count) throw new NotFoundException('Document not found or already archived');
     return { ok: true };
   }
 
@@ -143,6 +227,8 @@ export class FilesService {
         scanStatus: 'CLEAN',
         scannedAt: new Date(),
         scanDetail: 'server-generated',
+        visibleToPatient: true,
+        releasedAt: new Date(),
       },
     });
   }

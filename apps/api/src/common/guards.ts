@@ -60,7 +60,8 @@ export class JwtAuthGuard implements CanActivate {
     // Role change, suspension, password reset or "sign out everywhere": tokens issued before it stop working at once.
     if (this.redis) {
       const cut = Number(await this.redis.get(revokedBeforeKey(claims.sub)).catch(() => null));
-      if (cut && ((claims as AccessTokenClaims & { iat?: number }).iat ?? 0) * 1000 <= cut) {
+      const issuedMs = claims.ims ?? ((claims as AccessTokenClaims & { iat?: number }).iat ?? 0) * 1000;
+      if (cut && issuedMs <= cut) {
         if (isPublic) return true;
         throw new UnauthorizedException('Your access has changed. Please sign in again.');
       }

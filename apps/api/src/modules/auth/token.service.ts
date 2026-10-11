@@ -43,6 +43,7 @@ export class TokenService {
       did: subject.doctorId ?? undefined,
       sid: sessionId,
       mfa,
+      ims: Date.now(),
     };
     return this.jwt.sign(claims, {
       secret: env().JWT_ACCESS_SECRET,

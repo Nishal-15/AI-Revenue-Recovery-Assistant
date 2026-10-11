@@ -238,13 +238,51 @@ export interface VisitOptionsDTO {
   suggested: VisitOptionDTO[];
 }
 
+export type FileKindDTO = 'XRAY' | 'RADIOLOGY' | 'REPORT' | 'CASE_SHEET' | 'TREATMENT_RECORD' | 'PRESCRIPTION' | 'CONSENT' | 'INTRAORAL_PHOTO' | 'OTHER';
+
+/** Staff view of a patient document (Super Admin / Doctor). */
 export interface PatientFileDTO {
   id: string;
-  kind: 'XRAY' | 'INTRAORAL_PHOTO' | 'REPORT' | 'PRESCRIPTION' | 'CONSENT' | 'OTHER';
+  patientId?: string;
+  storageId?: string;
+  kind: FileKindDTO;
+  kindLabel?: string;
   fileName: string;
   mimeType: string;
   sizeBytes: number;
   scanStatus: string;
+  scanDetail?: string | null;
   description?: string | null;
   createdAt: string;
+  appointmentId?: string | null;
+  visibleToPatient?: boolean;
+  releasedAt?: string | null;
+  archivedAt?: string | null;
+  archiveReason?: string | null;
+  uploadedBy?: { firstName: string; lastName: string; role: string };
+}
+
+/** What an uploader (e.g. a nurse) sees after uploading — metadata only. */
+export interface UploadReceiptDTO {
+  id: string;
+  kind: FileKindDTO;
+  fileName: string;
+  sizeBytes: number;
+  createdAt: string;
+  scanStatus: string;
+  mimeType: string;
+  duplicate?: boolean;
+}
+
+/** A patient's own released document. */
+export interface MyDocumentDTO {
+  id: string;
+  kind: FileKindDTO;
+  kindLabel: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  description?: string | null;
+  createdAt: string;
+  releasedAt?: string | null;
 }

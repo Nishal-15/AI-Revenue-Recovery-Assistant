@@ -288,16 +288,20 @@ export const prescriptionSchema = z.object({
     .max(20),
 });
 
-export const FILE_KINDS = ['XRAY', 'INTRAORAL_PHOTO', 'REPORT', 'PRESCRIPTION', 'CONSENT', 'OTHER'] as const;
-/** File types staff can upload from the clinic, with their display names. */
-export const UPLOADABLE_FILE_KINDS = ['XRAY', 'REPORT', 'OTHER', 'INTRAORAL_PHOTO'] as const;
-export const FILE_KIND_LABELS: Record<(typeof FILE_KINDS)[number], string> = {
-  XRAY: 'X-ray',
+export const FILE_KINDS = ['XRAY', 'INTRAORAL_PHOTO', 'REPORT', 'PRESCRIPTION', 'CONSENT', 'OTHER', 'RADIOLOGY', 'CASE_SHEET', 'TREATMENT_RECORD'] as const;
+export type FileKind = (typeof FILE_KINDS)[number];
+/** Document categories staff can upload, in the order shown in the upload workflow. */
+export const UPLOADABLE_FILE_KINDS = ['XRAY', 'RADIOLOGY', 'REPORT', 'CASE_SHEET', 'TREATMENT_RECORD', 'PRESCRIPTION', 'CONSENT', 'INTRAORAL_PHOTO', 'OTHER'] as const;
+export const FILE_KIND_LABELS: Record<FileKind, string> = {
+  XRAY: 'Dental X-ray',
+  RADIOLOGY: 'Other radiology',
   REPORT: 'Lab report',
-  OTHER: 'Patient record',
-  INTRAORAL_PHOTO: 'Clinical photo',
+  CASE_SHEET: 'Case sheet',
+  TREATMENT_RECORD: 'Treatment record',
   PRESCRIPTION: 'Prescription',
-  CONSENT: 'Consent form',
+  CONSENT: 'Consent document',
+  INTRAORAL_PHOTO: 'Clinical photo',
+  OTHER: 'Other clinical attachment',
 };
 export const ALLOWED_UPLOAD_MIME = [
   'image/jpeg',

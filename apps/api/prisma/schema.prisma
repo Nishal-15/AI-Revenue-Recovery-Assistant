@@ -161,6 +161,10 @@ enum FileKind {
   PRESCRIPTION
   CONSENT
   OTHER
+  /// other radiology (OPG/CBCT exports, scans) besides intra-oral X-rays
+  RADIOLOGY
+  CASE_SHEET
+  TREATMENT_RECORD
 }
 
 enum ScanStatus {
@@ -840,8 +844,18 @@ model MedicalFile {
   description      String?
   teeth            Int[]
   takenAt          DateTime?    @db.Timestamptz(3)
-  visibleToPatient Boolean      @default(true)
+  /// released to the patient portal (explicit staff action; never by default)
+  visibleToPatient Boolean      @default(false)
+  releasedAt       DateTime?    @db.Timestamptz(3)
+  releasedById     String?
+  /// archived instead of deleted (retention); hidden from normal lists and from the patient
+  archivedAt       DateTime?    @db.Timestamptz(3)
+  archivedById     String?
+  archiveReason    String?
+  /// client idempotency key: a repeated submission returns the original record
+  uploadKey        String?      @unique
   createdAt        DateTime     @default(now()) @db.Timestamptz(3)
+  /// set only when a failed security check discarded the file
   deletedAt        DateTime?    @db.Timestamptz(3)
 
   prescription Prescription?
