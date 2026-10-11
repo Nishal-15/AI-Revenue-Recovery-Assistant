@@ -492,6 +492,8 @@ model Patient {
   lastName              String
   email                 String?                  @db.Citext
   phone                 String
+  /// phone in E.164 (+<country><number>) for exact, indexed lookup — see normalizePhone()
+  phoneE164             String?
   dateOfBirth           DateTime?                @db.Date
   gender                Gender                   @default(UNDISCLOSED)
   addressLine           String?
@@ -532,6 +534,7 @@ model Patient {
   waitingEntries WaitingRoomEntry[]
 
   @@index([phone])
+  @@index([phoneE164])
   @@index([email])
   @@index([lastName, firstName])
   @@map("patients")

@@ -1,3 +1,4 @@
+import { normalizePhone } from '@aesthetiq/shared';
 import { Body, Controller, ForbiddenException, Get, Module, Param, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { consentSignSchema } from '@aesthetiq/shared';
@@ -78,7 +79,8 @@ export class PortalController {
   @RequirePermissions('self:read')
   @Audit({ action: 'portal.profile.update', entityType: 'Patient' })
   updateProfile(@CurrentUser() user: AuthUser, @Body(new ZodPipe(profileUpdate)) body: z.infer<typeof profileUpdate>) {
-    return this.prisma.patient.update({ where: { id: patientId(user) }, data: body });
+    const phone = body.phone ? { phone: normalizePhone(body.phone) ?? body.phone, phoneE164: normalizePhone(body.phone) } : {};
+    return this.prisma.patient.update({ where: { id: patientId(user) }, data: { ...body, ...phone } });
   }
 
   @Get('appointments')

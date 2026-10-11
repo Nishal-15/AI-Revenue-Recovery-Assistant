@@ -8,7 +8,7 @@ import {
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
-import { mfaRequiredFor, ROLE_PERMISSIONS, type RegisterPatientInput, type Role } from '@aesthetiq/shared';
+import { mfaRequiredFor, normalizePhone, ROLE_PERMISSIONS, type RegisterPatientInput, type Role } from '@aesthetiq/shared';
 import * as argon2 from 'argon2';
 import type Redis from 'ioredis';
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -263,7 +263,7 @@ export class AuthService {
       });
       // Link a record created earlier by a guest booking or the front desk instead of duplicating it.
       const existingPatient = await tx.patient.findFirst({
-        where: { userId: null, deletedAt: null, OR: [{ email: input.email }, { phone: input.phone }] },
+        where: { userId: null, deletedAt: null, OR: [{ email: input.email }, { phone: input.phone }, ...(normalizePhone(input.phone) ? [{ phoneE164: normalizePhone(input.phone) }] : [])] },
         orderBy: { createdAt: 'asc' },
       });
       const patient = existingPatient
@@ -275,7 +275,8 @@ export class AuthService {
               firstName: input.firstName,
               lastName: input.lastName,
               email: input.email,
-              phone: input.phone,
+              phone: normalizePhone(input.phone) ?? input.phone,
+              phoneE164: normalizePhone(input.phone),
               dateOfBirth: new Date(`${input.dateOfBirth}T00:00:00Z`),
               gender: input.gender,
               marketingOptIn: input.marketingOptIn,

@@ -491,6 +491,30 @@ async function main() {
     check('Documents/security section ran', false, 'missing nurse/doctor/patient tokens');
   }
 
+  // ── 5c-3. Phone lookup (Super Admin / Doctor only) ─────────────────────────
+  {
+    // A real 10-digit Indian mobile, stored as typed with spaces; looked up in other formats.
+    const digits = `98${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
+    const e164 = `+91${digits}`;
+    const spaced = `0${digits.slice(0, 5)} ${digits.slice(5)}`; // e.g. "098123 45678"
+    const made = await call('POST', '/patients', { token: admin.token, body: { firstName: 'E2E', lastName: `Phone ${tag}`, phone: `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`.replace(/\s/g, ''), gender: 'MALE' } });
+    const viaSpaced = await call('GET', `/patients/lookup?phone=${encodeURIComponent(spaced)}`, { token: admin.token });
+    check('Lookup: Super Admin finds a patient by phone in any format', viaSpaced.status === 200 && viaSpaced.data?.query === e164 && viaSpaced.data.patients.some((x) => x.id === made.data?.id), `${viaSpaced.status} ${viaSpaced.data?.query}`);
+    if (doctorToken) {
+      const viaDoc = await call('GET', `/patients/lookup?phone=${encodeURIComponent(digits)}`, { token: doctorToken });
+      check('Lookup: Doctor finds the same patient and gets profile summary fields', viaDoc.status === 200 && viaDoc.data.patients[0]?.patientCode === made.data?.patientCode && 'visits' in viaDoc.data.patients[0]);
+    }
+    const family = await call('GET', `/patients/lookup?phone=${encodeURIComponent(phone(1))}`, { token: admin.token });
+    check('Lookup: family members sharing a number are listed separately (never merged)', family.data?.patients?.length >= 2 && new Set(family.data.patients.map((x) => x.patientCode)).size === family.data.patients.length, `${family.data?.patients?.length} results`);
+    if (nurse) check('Security: nurse cannot use clinical phone lookup (403)', (await call('GET', `/patients/lookup?phone=${digits}`, { token: nurse })).status === 403);
+    if (patientToken) check('Security: patient cannot look up patients (403)', (await call('GET', `/patients/lookup?phone=${digits}`, { token: patientToken })).status === 403);
+    check('Security: unauthenticated lookup refused (401)', (await call('GET', `/patients/lookup?phone=${digits}`)).status === 401);
+    const bad = await call('GET', `/patients/lookup?phone=${encodeURIComponent('hello')}`, { token: admin.token });
+    check('Lookup: invalid input returns no results (no error leak)', bad.status === 400 || (bad.status === 200 && bad.data.query === null && bad.data.patients.length === 0), `status ${bad.status}`);
+    const lookAudit = await call('GET', '/audit?action=patient.lookup.phone&pageSize=10', { token: admin.token });
+    check('Lookup: each lookup is audited with a masked number', lookAudit.data?.items?.length >= 2 && lookAudit.data.items.every((a) => !String(JSON.stringify(a.metadata ?? {})).includes(digits)), `${lookAudit.data?.items?.length} entries`);
+  }
+
   // ── 5d. Doctors book in their own diary; patients can't reach removed sections ─
   if (doctorToken && docId) {
     const own = await call('GET', `/scheduling/availability?serviceId=${(services.slice(0, 2).find((x) => x.isBookableOnline) ?? services[0]).id}&doctorId=${docId}&from=${today}&days=14`);

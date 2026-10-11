@@ -6,6 +6,7 @@ import { UserPlus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
+import { PhoneLookup } from '@/components/admin/phone-lookup';
 import { PageTitle } from '@/components/admin/shell';
 import { Button } from '@/components/ui/button';
 import { Card, EmptyState, Field, Input, Select, Skeleton } from '@/components/ui/primitives';
@@ -52,6 +53,12 @@ function PatientsInner() {
           )
         }
       />
+      {can(role, 'patient:lookup') && (
+        <Card className="mb-6 p-5">
+          <h2 className="mb-3 text-sm font-semibold text-ink-900">Phone lookup</h2>
+          <PhoneLookup base={base} />
+        </Card>
+      )}
       <form
         role="search"
         className="mb-6 flex max-w-xl gap-2"

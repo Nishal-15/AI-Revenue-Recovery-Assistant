@@ -39,3 +39,25 @@ export function financialYearLabel(date: Date, timeZone = 'Asia/Kolkata'): strin
 export function formatInvoiceNumber(fyLabel: string, sequence: number): string {
   return `AF/${fyLabel}/${String(sequence).padStart(6, '0')}`;
 }
+
+/**
+ * Normalise a phone number to E.164 (+<country><number>) for exact, indexed lookup.
+ * Numbers without a country code are treated as Indian (+91) — the clinic's country:
+ *   "98200 12345" → "+919820012345", "098200 12345" → "+919820012345",
+ *   "919820012345" → "+919820012345", "+44 20 7946 0958" → "+442079460958", "0044…" → "+44…".
+ * Returns null when the input can't be a phone number. Must match the SQL backfill in
+ * migration 20261014000000_patient_phone_e164.
+ */
+export function normalizePhone(raw: string | null | undefined, defaultCountryCode = '91'): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const plus = trimmed.startsWith('+');
+  const d = trimmed.replace(/\D/g, '');
+  if (!plus && d.startsWith('00')) return d.length - 2 >= 8 && d.length - 2 <= 15 ? `+${d.slice(2)}` : null;
+  if (plus) return d.length >= 8 && d.length <= 15 ? `+${d}` : null;
+  if (/^\d{10}$/.test(d)) return `+${defaultCountryCode}${d}`;
+  if (/^0\d{10}$/.test(d)) return `+${defaultCountryCode}${d.slice(1)}`;
+  if (d.startsWith(defaultCountryCode) && d.length === defaultCountryCode.length + 10) return `+${d}`;
+  if (d.length >= 8 && d.length <= 15) return `+${d}`;
+  return null;
+}

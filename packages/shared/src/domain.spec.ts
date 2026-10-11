@@ -1,3 +1,4 @@
+import { normalizePhone } from './identifiers';
 import { assertTransition, canTransition, generateBookingReference } from './appointments';
 import { computeInvoice, emiSchedule } from './billing';
 import { financialYearLabel, formatInvoiceNumber, formatPatientCode, parsePatientCode } from './identifiers';
@@ -189,5 +190,20 @@ describe('schemas', () => {
       acceptPrivacyPolicy: true,
     });
     expect(r.success).toBe(false);
+  });
+});
+
+describe('normalizePhone', () => {
+  it('normalises Indian numbers in every common format to the same E.164 value', () => {
+    for (const v of ['9820012345', '98200 12345', '098200-12345', '919820012345', '+91 98200 12345', '+91-9820012345', '00919820012345']) {
+      expect(normalizePhone(v)).toBe('+919820012345');
+    }
+  });
+  it('keeps foreign numbers that carry a country code', () => {
+    expect(normalizePhone('+44 20 7946 0958')).toBe('+442079460958');
+    expect(normalizePhone('0044 20 7946 0958')).toBe('+442079460958');
+  });
+  it('rejects things that are not phone numbers', () => {
+    for (const v of ['', '   ', 'abc', '12', '+123', '1234567890123456789']) expect(normalizePhone(v)).toBeNull();
   });
 });

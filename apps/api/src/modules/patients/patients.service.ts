@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { PatientCreateInput } from '@aesthetiq/shared';
+import { normalizePhone, type PatientCreateInput } from '@aesthetiq/shared';
 import { Prisma, type Gender } from '@prisma/client';
 import { escapeLike } from '../../common/access';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -18,6 +18,10 @@ export interface PatientSearchHit {
   score: number;
 }
 
+const LOOKUP_SELECT = {
+  id: true, patientCode: true, firstName: true, lastName: true, phone: true, email: true, dateOfBirth: true, gender: true, city: true, createdAt: true,
+} as const;
+
 @Injectable()
 export class PatientsService {
   constructor(
@@ -33,7 +37,8 @@ export class PatientsService {
           firstName: input.firstName,
           lastName: input.lastName,
           email: input.email,
-          phone: input.phone,
+          phone: normalizePhone(input.phone) ?? input.phone,
+          phoneE164: normalizePhone(input.phone),
           dateOfBirth: toDate(input.dateOfBirth),
           gender: input.gender,
           addressLine: input.addressLine,
@@ -54,8 +59,9 @@ export class PatientsService {
     tx: Prisma.TransactionClient,
     input: { firstName: string; lastName: string; email?: string; phone: string; dateOfBirth?: string },
   ) {
+    const e164 = normalizePhone(input.phone);
     const existing = await tx.patient.findFirst({
-      where: { deletedAt: null, OR: [{ phone: input.phone }, ...(input.email ? [{ email: input.email }] : [])] },
+      where: { deletedAt: null, OR: [{ phone: input.phone }, ...(e164 ? [{ phoneE164: e164 }] : []), ...(input.email ? [{ email: input.email }] : [])] },
       orderBy: { createdAt: 'asc' },
     });
     if (existing) return { patient: existing, created: false };
@@ -98,10 +104,38 @@ export class PatientsService {
   }
 
   update(id: string, input: Partial<PatientCreateInput>) {
+    const phone = input.phone ? { phone: normalizePhone(input.phone) ?? input.phone, phoneE164: normalizePhone(input.phone) } : {};
     return this.prisma.patient.update({
       where: { id },
-      data: { ...input, dateOfBirth: toDate(input.dateOfBirth) },
+      data: { ...input, ...phone, dateOfBirth: toDate(input.dateOfBirth) },
     });
+  }
+
+  /**
+   * Exact phone lookup for Super Admin / Doctor (normalised E.164, indexed). Falls back to the
+   * last 10 digits when the country code differs. Bounded results; never merges records —
+   * family members may share a number and each keeps their own Patient ID and history.
+   */
+  async lookupByPhone(raw: string) {
+    const e164 = normalizePhone(raw);
+    if (!e164) return { query: null, patients: [] };
+    let rows = await this.prisma.patient.findMany({ where: { deletedAt: null, phoneE164: e164 }, select: LOOKUP_SELECT, orderBy: { createdAt: 'asc' }, take: 20 });
+    if (!rows.length) {
+      const last10 = e164.replace(/\D/g, '').slice(-10);
+      if (last10.length === 10) rows = await this.prisma.patient.findMany({ where: { deletedAt: null, phoneE164: { endsWith: last10 } }, select: LOOKUP_SELECT, orderBy: { createdAt: 'asc' }, take: 20 });
+    }
+    const now = new Date();
+    const patients = await Promise.all(
+      rows.map(async (p) => {
+        const [upcoming, lastVisit, visits] = await Promise.all([
+          this.prisma.appointment.findFirst({ where: { patientId: p.id, startsAt: { gte: now }, status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { startsAt: 'asc' }, select: { id: true, startsAt: true, status: true, service: { select: { name: true } }, doctor: { select: { displayName: true, title: true } } } }),
+          this.prisma.appointment.findFirst({ where: { patientId: p.id, startsAt: { lt: now }, status: { in: ['COMPLETED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'] } }, orderBy: { startsAt: 'desc' }, select: { startsAt: true, service: { select: { name: true } } } }),
+          this.prisma.appointment.count({ where: { patientId: p.id } }),
+        ]);
+        return { ...p, upcoming, lastVisit, visits };
+      }),
+    );
+    return { query: e164, patients };
   }
 
   async list(q: { page: number; pageSize: number; gender?: Gender; city?: string; registeredFrom?: string; registeredTo?: string; hasUpcoming?: boolean }) {

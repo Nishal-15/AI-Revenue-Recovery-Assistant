@@ -19,8 +19,11 @@ import { z } from 'zod';
 import type { AuthUser } from '../../common/auth-user';
 import { Audit, CurrentUser, RequirePermissions } from '../../common/decorators';
 import { ZodPipe } from '../../common/zod.pipe';
+import { AuditService } from '../audit/audit.service';
 import { PatientsService } from './patients.service';
 import { RecordsService } from './records.service';
+
+const lookupQuery = z.object({ phone: z.string().trim().min(4).max(32) });
 
 const pageQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -39,6 +42,7 @@ export class PatientsController {
   constructor(
     private readonly patients: PatientsService,
     private readonly records: RecordsService,
+    private readonly audit: AuditService,
   ) {}
 
   @Get()
@@ -65,6 +69,26 @@ export class PatientsController {
       birthYear: h.dateOfBirth ? new Date(h.dateOfBirth).getUTCFullYear() : null,
       phoneLast4: h.phone ? h.phone.slice(-4) : null,
     }));
+  }
+
+  /**
+   * Fast phone-number lookup that opens the clinical profile — Super Admin and Doctor only.
+   * Searches the clinic's own database (no external services), rate limited, audited
+   * (the audit stores a masked number, never the full one).
+   */
+  @Get('lookup')
+  @RequirePermissions('patient:lookup')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  async lookup(@Query(new ZodPipe(lookupQuery)) q: z.infer<typeof lookupQuery>, @CurrentUser() user: AuthUser) {
+    const result = await this.patients.lookupByPhone(q.phone);
+    await this.audit.record({
+      actorId: user.id,
+      actorRole: user.role,
+      action: 'patient.lookup.phone',
+      entityType: 'Patient',
+      metadata: { phone: result.query ? `••••${result.query.slice(-4)}` : 'invalid', results: result.patients.length },
+    });
+    return result;
   }
 
   @Get('search')
