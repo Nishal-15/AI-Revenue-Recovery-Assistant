@@ -5,8 +5,6 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
-import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Injectable, Logger } from '@nestjs/common';
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -15,11 +13,12 @@ import { Readable } from 'node:stream';
 import { env } from '../../config/env';
 
 /**
- * File storage with two drivers:
- *  - s3:    private bucket (AWS S3 or Supabase Storage via S3 protocol), SSE-KMS when configured.
- *  - local: files on this server's disk, each encrypted with AES-256-GCM using a key derived
- *           from FIELD_ENCRYPTION_KEY. Suitable for one server and development; back up the
- *           folder together with FIELD_ENCRYPTION_KEY (losing the key makes files unreadable).
+ * File storage. Every file is encrypted by the application (AES-256-GCM, key derived from
+ * FIELD_ENCRYPTION_KEY) BEFORE it leaves the API, whichever driver is used:
+ *  - s3:    private bucket (AWS S3 or Supabase Storage via its S3 protocol); SSE-KMS on top when configured.
+ *  - local: this server's disk (development, or a persistent disk via STORAGE_DIR).
+ * The storage provider therefore never holds readable patient files. Back up
+ * FIELD_ENCRYPTION_KEY: without it, stored files cannot be decrypted.
  */
 @Injectable()
 export class StorageService {
@@ -73,7 +72,7 @@ export class StorageService {
       await writeFile(p, this.encrypt(body), { mode: 0o600 });
       return;
     }
-    await this.s3.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType, ...this.sse() }));
+    await this.s3.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: this.encrypt(body), ContentType: 'application/octet-stream', Metadata: { 'original-type': contentType }, ...this.sse() }));
   }
 
   /** Whole file, decrypted. Files are capped at MAX_UPLOAD_BYTES, so buffering is fine. */
@@ -82,13 +81,11 @@ export class StorageService {
     const out = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
     const chunks: Buffer[] = [];
     for await (const chunk of out.Body as Readable) chunks.push(Buffer.from(chunk as Buffer));
-    return Buffer.concat(chunks);
+    return this.decrypt(Buffer.concat(chunks));
   }
 
   async stream(key: string): Promise<Readable> {
-    if (this.driver === 'local') return Readable.from(await this.read(key));
-    const out = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
-    return out.Body as Readable;
+    return Readable.from(await this.read(key));
   }
 
   async head(key: string) {
@@ -107,39 +104,8 @@ export class StorageService {
     await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }
 
-  // ── S3-only (legacy direct-to-bucket uploads) ───────────────────────────
   private sse() {
     const kms = env().S3_KMS_KEY_ID;
     return kms ? { ServerSideEncryption: 'aws:kms' as const, SSEKMSKeyId: kms } : {};
-  }
-
-  presignUpload(key: string, mimeType: string, maxBytes: number) {
-    const kms = env().S3_KMS_KEY_ID;
-    return createPresignedPost(this.s3, {
-      Bucket: this.bucket,
-      Key: key,
-      Expires: 300,
-      Conditions: [
-        ['content-length-range', 1, maxBytes],
-        ['eq', '$Content-Type', mimeType],
-        ...(kms ? [{ 'x-amz-server-side-encryption': 'aws:kms' }] : []),
-      ],
-      Fields: {
-        'Content-Type': mimeType,
-        ...(kms ? { 'x-amz-server-side-encryption': 'aws:kms', 'x-amz-server-side-encryption-aws-kms-key-id': kms } : {}),
-      },
-    });
-  }
-
-  presignDownload(key: string, fileName: string, ttlSeconds = 300) {
-    return getSignedUrl(
-      this.s3,
-      new GetObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-        ResponseContentDisposition: `attachment; filename="${fileName.replace(/[^\w.\- ]/g, '_')}"`,
-      }),
-      { expiresIn: ttlSeconds },
-    );
   }
 }

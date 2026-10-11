@@ -7,7 +7,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Monogram } from '@/components/site/brand';
 import { Skeleton } from '@/components/ui/primitives';
-import { api } from '@/lib/api/client';
+import { api, API_BASE } from '@/lib/api/client';
 import { useRequireSession } from '@/lib/api/hooks';
 import { isDemo } from '@/lib/site-config';
 import { cn, titleCase } from '@/lib/utils';
@@ -44,7 +44,7 @@ function useAdminEvents(enabled: boolean) {
     const ctrl = new AbortController();
     (async () => {
       try {
-        const res = await fetch('/api/v1/admin/events', {
+        const res = await fetch(`${API_BASE}/admin/events`, {
           headers: { authorization: `Bearer ${useAuth.getState().accessToken}`, accept: 'text/event-stream' },
           signal: ctrl.signal,
         });

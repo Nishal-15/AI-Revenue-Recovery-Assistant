@@ -30,7 +30,12 @@ const schema = z.object({
   JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be ≥ 32 chars'),
   JWT_ACCESS_TTL_SECONDS: z.coerce.number().default(900),
   JWT_MFA_SECRET: z.string().min(32),
+  /** Patient sessions: absolute lifetime from sign-in (refreshing does not extend it). */
   REFRESH_TTL_DAYS: z.coerce.number().default(14),
+  /** Staff sessions: absolute lifetime from sign-in — staff sign in (with a code) at least once a day. */
+  STAFF_SESSION_HOURS: z.coerce.number().int().min(1).max(72).default(12),
+  /** Optional: send this value in the x-health-token header to get detailed /health/ready output in production. */
+  HEALTH_TOKEN: z.string().min(24).optional(),
   /** 32-byte key, base64 — AES-256-GCM for field-level encryption (MFA secrets) */
   FIELD_ENCRYPTION_KEY: z
     .string()
@@ -97,6 +102,26 @@ const schema = z.object({
 
 export type Env = z.infer<typeof schema>;
 
+/** Settings that are acceptable in development but never on the public internet. */
+export function productionProblems(e: Env): string[] {
+  const p: string[] = [];
+  const https = (u: string) => /^https:\/\//.test(u.trim());
+  if (!e.REDIS_URL) p.push('REDIS_URL: required (rate limits, sign-in codes, locks and queues must be shared across instances)');
+  if (e.EMAIL_PROVIDER === 'console') p.push('EMAIL_PROVIDER: must be smtp or ses — staff sign-in codes are emailed');
+  if (e.NOTIFICATIONS_DRY_RUN) p.push('NOTIFICATIONS_DRY_RUN: must be false');
+  if (e.STORAGE_DRIVER === 'local' && !e.STORAGE_DIR) p.push('STORAGE_DRIVER: use s3 (Supabase Storage), or set STORAGE_DIR to a persistent disk');
+  if (e.MALWARE_SCAN_MODE === 'disabled') p.push('MALWARE_SCAN_MODE: uploads must be virus-scanned');
+  if (e.MALWARE_SCAN_MODE === 'external') p.push('MALWARE_SCAN_MODE: external scanning is not supported for API uploads — use clamav');
+  if (e.MALWARE_SCAN_MODE === 'clamav' && !e.CLAMAV_HOST) p.push('CLAMAV_HOST: required for MALWARE_SCAN_MODE=clamav');
+  if (!https(e.APP_URL)) p.push('APP_URL: must be https://');
+  const origins = e.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean);
+  if (!origins.length || origins.some((o) => !https(o) || o.includes('*'))) p.push('CORS_ORIGINS: list exact https:// origins only (no wildcards, no http)');
+  if (e.JWT_ACCESS_SECRET === e.JWT_MFA_SECRET) p.push('JWT_MFA_SECRET: must differ from JWT_ACCESS_SECRET');
+  if (/aesthetiq_local_only|change[-_]?me/i.test(`${e.DATABASE_URL} ${e.JWT_ACCESS_SECRET} ${e.JWT_MFA_SECRET}`)) p.push('Secrets/DATABASE_URL: still contain development placeholder values');
+  if (!/sslmode=(require|verify-ca|verify-full)/.test(e.DATABASE_URL)) p.push('DATABASE_URL: add sslmode=require');
+  return p;
+}
+
 let cached: Env | null = null;
 
 export function env(): Env {
@@ -106,10 +131,9 @@ export function env(): Env {
     const issues = parsed.error.issues.map((i) => `  • ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`Invalid environment configuration:\n${issues}`);
   }
-  if (parsed.data.NODE_ENV === 'production' && !parsed.data.REDIS_URL) {
-    throw new Error(
-      'Invalid environment configuration:\n  • REDIS_URL: required in production (queues, rate limits and locks must be shared across instances)',
-    );
+  if (parsed.data.NODE_ENV === 'production') {
+    const problems = productionProblems(parsed.data);
+    if (problems.length) throw new Error(`Unsafe production configuration — refusing to start:\n${problems.map((p) => `  • ${p}`).join('\n')}`);
   }
   cached = parsed.data;
   return cached;

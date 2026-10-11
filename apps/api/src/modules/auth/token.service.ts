@@ -71,7 +71,17 @@ export class TokenService {
     }
   }
 
-  async createSession(userId: string, meta: RequestMeta, familyId: string = randomUUID(), mfaVerified = false) {
+  /** Absolute session lifetime from sign-in: shorter for staff. */
+  sessionLifetimeMs(role: string) {
+    const e = env();
+    return role === 'PATIENT' ? e.REFRESH_TTL_DAYS * 86_400_000 : e.STAFF_SESSION_HOURS * 3_600_000;
+  }
+
+  async createSession(userId: string, meta: RequestMeta, familyId: string = randomUUID(), mfaVerified = false, expiresAt?: Date) {
+    if (!expiresAt) {
+      const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { role: true } });
+      expiresAt = new Date(Date.now() + this.sessionLifetimeMs(user.role));
+    }
     const refreshToken = randomBytes(48).toString('base64url');
     const session = await this.prisma.session.create({
       data: {
@@ -81,7 +91,7 @@ export class TokenService {
         ip: meta.ip,
         userAgent: meta.userAgent,
         mfaVerified,
-        expiresAt: new Date(Date.now() + env().REFRESH_TTL_DAYS * 86_400_000),
+        expiresAt,
       },
     });
     return { session, refreshToken };
@@ -117,10 +127,11 @@ export class TokenService {
     if (user.status !== 'ACTIVE') throw new UnauthorizedException('Account disabled');
 
     await this.prisma.session.update({ where: { id: existing.id }, data: { rotatedAt: new Date() } });
-    const { session, refreshToken: next } = await this.createSession(user.id, meta, existing.familyId, existing.mfaVerified);
+    // Rotation keeps the original expiry: refreshing never extends a session beyond its absolute lifetime.
+    const { session, refreshToken: next } = await this.createSession(user.id, meta, existing.familyId, existing.mfaVerified, existing.expiresAt);
     const subject: TokenSubject = { id: user.id, role: user.role, patientId: user.patient?.id, doctorId: user.doctor?.id };
     const mfaOk = user.role === 'PATIENT' || existing.mfaVerified;
-    return { accessToken: this.signAccess(subject, session.familyId, mfaOk), refreshToken: next, user };
+    return { accessToken: this.signAccess(subject, session.familyId, mfaOk), refreshToken: next, user, expiresAt: session.expiresAt };
   }
 
   async revokeFamily(familyId: string) {

@@ -1,11 +1,14 @@
-import { Controller, Get, Inject, Module, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, Get, Headers, Inject, Module, ServiceUnavailableException } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import type Redis from 'ioredis';
 import { Public } from '../../common/decorators';
-import { redisEnabled } from '../../config/env';
+import { timingSafeEqual } from 'node:crypto';
+import { env, redisEnabled } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
 import { REDIS } from '../../redis/redis.module';
+
+const safeEqual = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 @ApiTags('health')
 @Controller('health')
@@ -29,7 +32,7 @@ export class HealthController {
    */
   @Get('ready')
   @Public()
-  async ready() {
+  async ready(@Headers('x-health-token') token?: string) {
     const started = Date.now();
     const db = await this.prisma.$queryRaw<{ version: string }[]>`SELECT current_setting('server_version') AS version`
       .then((r) => ({ ok: true, latencyMs: Date.now() - started, postgres: r[0]?.version }))
@@ -50,8 +53,12 @@ export class HealthController {
       redis: { ok: redisOk, mode: redisEnabled() ? 'redis' : 'in-memory (development)' },
       version: process.env.APP_VERSION ?? 'dev',
     };
-    if (body.status !== 'ok') throw new ServiceUnavailableException(body);
-    return body;
+    // Production: anonymous callers (load balancers, uptime monitors) only learn ok/degraded.
+    const e = env();
+    const detailed = e.NODE_ENV !== 'production' || (!!e.HEALTH_TOKEN && !!token && safeEqual(token, e.HEALTH_TOKEN));
+    const out = detailed ? body : { status: body.status };
+    if (body.status !== 'ok') throw new ServiceUnavailableException(out);
+    return out;
   }
 }
 

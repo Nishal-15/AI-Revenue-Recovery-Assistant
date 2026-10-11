@@ -5,7 +5,7 @@ import { Megaphone } from 'lucide-react';
 import { PageTitle } from '@/components/admin/shell';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, EmptyState, Skeleton } from '@/components/ui/primitives';
-import { api } from '@/lib/api/client';
+import { api, API_BASE } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/hooks';
 import { fmtTime, titleCase } from '@/lib/utils';
 
@@ -46,7 +46,7 @@ export default function WaitingRoomPage() {
         subtitle="Live queue. The lobby screen shows token numbers only — never names."
         actions={
           <Button variant="outline" size="sm" asChild>
-            <a href="/api/v1/waiting-room/display" target="_blank" rel="noopener noreferrer">
+            <a href={`${API_BASE}/waiting-room/display`} target="_blank" rel="noopener noreferrer">
               <Megaphone /> Lobby display feed
             </a>
           </Button>

@@ -34,6 +34,8 @@ const ARGON = { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallel
 export interface SessionResult {
   accessToken: string;
   refreshToken: string;
+  /** absolute end of this sign-in session */
+  expiresAt?: Date;
   user: PublicUser;
 }
 
@@ -106,7 +108,7 @@ export class AuthService {
       where: { id: user.id },
       data: { lastLoginAt: new Date(), lastLoginIp: meta.ip, failedLoginCount: 0, lockedUntil: null },
     });
-    return { accessToken: this.tokens.signAccess(subject, session.familyId, mfa), refreshToken, user: this.toPublic(user) };
+    return { accessToken: this.tokens.signAccess(subject, session.familyId, mfa), refreshToken, expiresAt: session.expiresAt, user: this.toPublic(user) };
   }
 
   async login(email: string, password: string, meta: RequestMeta) {

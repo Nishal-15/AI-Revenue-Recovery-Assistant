@@ -6,6 +6,11 @@ const MONOREPO_ROOT = path.resolve(process.cwd(), '../..');
 
 const API_ORIGIN = process.env.API_INTERNAL_URL ?? 'http://localhost:4000';
 const isDev = process.env.NODE_ENV !== 'production';
+/**
+ * Production: the browser calls the API directly at NEXT_PUBLIC_API_URL (e.g. https://api.yourdomain.com).
+ * Development: requests to /api/v1 are proxied to the local API.
+ */
+const PUBLIC_API = (process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/$/, '');
 
 /**
  * Content-Security-Policy.
@@ -16,13 +21,16 @@ const isDev = process.env.NODE_ENV !== 'production';
  */
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline' https://checkout.razorpay.com${isDev ? " 'unsafe-eval'" : ''}`,
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
   // S3 presigned POST uploads go directly from the browser to the bucket.
-  `connect-src 'self' https://lumberjack.razorpay.com https://*.amazonaws.com${isDev ? ' ws: http://localhost:4000 http://localhost:9000' : ''}`,
-  'frame-src https://www.google.com https://maps.google.com https://api.razorpay.com https://checkout.razorpay.com',
+  `connect-src 'self'${PUBLIC_API ? ` ${PUBLIC_API}` : ''}${isDev ? ' ws: http://localhost:4000' : ''}`,
+  "frame-src 'self' blob:",
+  "worker-src 'self' blob:",
+  "media-src 'self' blob:",
+  "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -41,7 +49,8 @@ const securityHeaders = [
 ];
 
 const config: NextConfig = {
-  output: 'standalone',
+  // Docker images use the standalone server; Vercel builds its own output.
+  output: process.env.VERCEL ? undefined : 'standalone',
   outputFileTracingRoot: MONOREPO_ROOT,
   turbopack: { root: MONOREPO_ROOT },
   poweredByHeader: false,
@@ -58,7 +67,7 @@ const config: NextConfig = {
   },
   // In production Nginx routes /api/v1 to the API; this rewrite serves local dev.
   async rewrites() {
-    return process.env.NEXT_PUBLIC_DEMO_MODE === 'true' ? [] : [{ source: '/api/v1/:path*', destination: `${API_ORIGIN}/api/v1/:path*` }];
+    return process.env.NEXT_PUBLIC_DEMO_MODE === 'true' || PUBLIC_API ? [] : [{ source: '/api/v1/:path*', destination: `${API_ORIGIN}/api/v1/:path*` }];
   },
 };
 

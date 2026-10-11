@@ -115,7 +115,11 @@ async function main() {
   const wrongCode = await call('POST', '/auth/mfa/verify', { body: { mfaToken: pwOnly.data?.mfaToken, code: '000000' } });
   check('Auth: wrong sign-in code rejected (401)', wrongCode.status === 401, wrongCode.data?.message);
   const code = await codeAfter(before);
-  const good = await call('POST', '/auth/mfa/verify', { body: { mfaToken: pwOnly.data?.mfaToken, code } });
+  const goodRes = await fetch(`${API}/auth/mfa/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mfaToken: pwOnly.data?.mfaToken, code }) });
+  const good = { status: goodRes.status, data: await goodRes.json().catch(() => null) };
+  const staffExp = new Date(/Expires=([^;]+)/i.exec(goodRes.headers.get('set-cookie') ?? '')?.[1] ?? 0).getTime();
+  const staffHours = (staffExp - Date.now()) / 3_600_000;
+  check('Session: staff session ends after 12 hours (absolute)', staffHours > 11.9 && staffHours <= 12.01, `${staffHours.toFixed(2)} h`);
   check('Auth: correct sign-in code opens a session', !!good.data?.accessToken, `status ${good.status}`);
   const replay = await call('POST', '/auth/mfa/verify', { body: { mfaToken: pwOnly.data?.mfaToken, code } });
   check('Auth: a sign-in code works only once', replay.status === 401, `status ${replay.status}`);
@@ -194,6 +198,31 @@ async function main() {
   });
   check('Patients: self-registration via portal', reg.status === 201 && reg.data?.user?.role === 'PATIENT', `status ${reg.status}`);
   const patientToken = reg.data?.accessToken;
+
+  // Session rules: absolute lifetime (patients 14 days), refresh never extends it, foreign origins refused.
+  {
+    const res = await fetch(`${API}/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ firstName: 'E2E', lastName: `Cookie ${tag}`, email: `cookie.${tag}@e2e.test`, phone: phone(51), dateOfBirth: '1990-02-02', gender: 'OTHER', password: strongPassword(), acceptPrivacyPolicy: true }),
+    });
+    const setCookie = res.headers.get('set-cookie') ?? '';
+    const cookie = setCookie.split(';')[0];
+    const expires = new Date(/Expires=([^;]+)/i.exec(setCookie)?.[1] ?? 0).getTime();
+    const days = (expires - Date.now()) / 86_400_000;
+    check('Session: refresh cookie is HttpOnly + SameSite=Strict, scoped to /api/v1/auth', /HttpOnly/i.test(setCookie) && /SameSite=Strict/i.test(setCookie) && /Path=\/api\/v1\/auth/i.test(setCookie));
+    check('Session: patient session ends after 14 days (absolute)', days > 13.9 && days <= 14.01, `${days.toFixed(2)} days`);
+    const allowedOrigin = (process.env.E2E_ALLOWED_ORIGIN ?? 'http://localhost:3000');
+    const evil = await fetch(`${API}/auth/refresh`, { method: 'POST', headers: { cookie, origin: 'https://evil.example' } });
+    check('Session: refresh from a foreign website is refused (403)', evil.status === 403, `status ${evil.status}`);
+    const ok = await fetch(`${API}/auth/refresh`, { method: 'POST', headers: { cookie, origin: allowedOrigin } });
+    const rotated = ok.headers.get('set-cookie') ?? '';
+    const expires2 = new Date(/Expires=([^;]+)/i.exec(rotated)?.[1] ?? 0).getTime();
+    check('Session: refresh from the portal works and rotates the token', ok.status === 200 && rotated.split(';')[0] !== cookie, `status ${ok.status}`);
+    check('Session: refreshing does not extend the session', Math.abs(expires2 - expires) < 2000, `${Math.round((expires2 - expires) / 1000)} s difference`);
+    const reuse = await fetch(`${API}/auth/refresh`, { method: 'POST', headers: { cookie, origin: allowedOrigin } });
+    check('Session: an old refresh token cannot be reused', reuse.status === 401 || reuse.status === 409, `status ${reuse.status}`);
+  }
   if (patientToken) {
     check('RBAC: patient cannot list all patients (403)', (await call('GET', '/patients', { token: patientToken })).status === 403);
     check('RBAC: patient cannot open another patient (403)', (await call('GET', `/patients/${pA.data?.id}`, { token: patientToken })).status === 403);

@@ -15,7 +15,9 @@ export class ApiError extends Error {
 }
 
 const DEMO = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
-const BASE = '/api/v1';
+/** '' in development (proxied by Next); https://api.yourdomain.com in production. */
+export const API_BASE = `${(process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/$/, '')}/api/v1`;
+const BASE = API_BASE;
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 

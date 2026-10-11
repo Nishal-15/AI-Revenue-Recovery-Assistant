@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import {
@@ -20,7 +20,8 @@ import { AuthService, type SessionResult } from './auth.service';
 import { TokenService } from './token.service';
 
 const otpResendSchema = z.object({ mfaToken: z.string().min(20).max(2000) });
-const REFRESH_COOKIE = 'af_rt';
+/** __Secure- prefix in production: browsers only accept it over HTTPS with the Secure flag. */
+const REFRESH_COOKIE = process.env.NODE_ENV === 'production' ? '__Secure-af_rt' : 'af_rt';
 const COOKIE_PATH = '/api/v1/auth';
 
 @ApiTags('auth')
@@ -31,18 +32,18 @@ export class AuthController {
     private readonly tokens: TokenService,
   ) {}
 
-  private setRefreshCookie(res: Response, token: string) {
+  private setRefreshCookie(res: Response, token: string, expiresAt?: Date) {
     res.cookie(REFRESH_COOKIE, token, {
       httpOnly: true,
       secure: isProd(),
       sameSite: 'strict',
       path: COOKIE_PATH,
-      maxAge: env().REFRESH_TTL_DAYS * 86_400_000,
+      ...(expiresAt ? { expires: expiresAt } : { maxAge: env().REFRESH_TTL_DAYS * 86_400_000 }),
     });
   }
 
   private respond(res: Response, result: SessionResult) {
-    this.setRefreshCookie(res, result.refreshToken);
+    this.setRefreshCookie(res, result.refreshToken, result.expiresAt);
     return { accessToken: result.accessToken, user: result.user };
   }
 
@@ -97,10 +98,13 @@ export class AuthController {
   @HttpCode(200)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async refresh(@Req() req: Request, @ReqMeta() meta: RequestMeta, @Res({ passthrough: true }) res: Response) {
+    // Cookie-authenticated endpoint: besides SameSite=Strict, refuse browser requests from origins not on the allow-list.
+    const origin = req.get('origin');
+    if (origin && !env().CORS_ORIGINS.split(',').map((o) => o.trim()).includes(origin)) throw new ForbiddenException('Origin not allowed');
     const token = (req.cookies as Record<string, string | undefined>)[REFRESH_COOKIE];
     if (!token) throw new UnauthorizedException('No session');
-    const { accessToken, refreshToken, user } = await this.tokens.rotate(token, meta);
-    this.setRefreshCookie(res, refreshToken);
+    const { accessToken, refreshToken, user, expiresAt } = await this.tokens.rotate(token, meta);
+    this.setRefreshCookie(res, refreshToken, expiresAt);
     return { accessToken, user: await this.auth.me(user.id) };
   }
 
