@@ -14,7 +14,7 @@ import { sniffMime } from '../modules/files/malware-scanner';
 import { CHANNEL_MATRIX, TEMPLATES, TEMPLATE_KEYS } from '../modules/notifications/templates';
 import { ALLOW_MFA_PENDING, IS_PUBLIC, PERMISSIONS_KEY } from './decorators';
 import { decryptField, encryptField } from './field-encryption';
-import { JwtAuthGuard, PermissionsGuard } from './guards';
+import { JwtAuthGuard, PermissionsGuard, revokedBeforeKey } from './guards';
 import { ZodPipe } from './zod.pipe';
 
 const jwt = new JwtService();
@@ -54,6 +54,17 @@ describe('JwtAuthGuard', () => {
     const { context, req } = ctx({ authorization: `Bearer ${token}` }, { [ALLOW_MFA_PENDING]: true });
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(req.user).toMatchObject({ id: 'u1', role: 'DOCTOR', mfaSatisfied: false });
+  });
+
+  it('refuses tokens issued before a role change / revocation, accepts newer ones', async () => {
+    const store = new Map<string, string>();
+    const redis = { get: async (k: string) => store.get(k) ?? null } as never;
+    const g = new JwtAuthGuard(new Reflector(), jwt, redis);
+    const old = sign({ sub: 'u9', role: 'SUPER_ADMIN', sid: 's', mfa: true, iat: Math.floor(Date.now() / 1000) - 120 });
+    store.set(revokedBeforeKey('u9'), String(Date.now() - 60_000));
+    await expect(g.canActivate(ctx({ authorization: `Bearer ${old}` }).context)).rejects.toBeInstanceOf(UnauthorizedException);
+    const fresh = sign({ sub: 'u9', role: 'DOCTOR', sid: 's2', mfa: true });
+    await expect(g.canActivate(ctx({ authorization: `Bearer ${fresh}` }).context)).resolves.toBe(true);
   });
 
   it('lets patients through without MFA', async () => {

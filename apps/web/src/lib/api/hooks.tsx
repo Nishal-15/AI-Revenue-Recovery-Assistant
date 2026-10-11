@@ -3,7 +3,8 @@
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
-import { homeFor, useAuth } from '@/stores/auth-store';
+import { portalFor, type Portal } from '@aesthetiq/shared';
+import { homeFor, loginPathFor, useAuth } from '@/stores/auth-store';
 import { api, ApiError, refreshSession } from './client';
 
 export function QueryProvider({ children }: { children: ReactNode }) {
@@ -53,7 +54,7 @@ export function useApiMutation<TBody, TResult = unknown>(
  * (All data is fetched with the access token, so the server enforces access
  * regardless — this guard only improves UX.)
  */
-export function useRequireSession(area: 'portal' | 'admin') {
+export function useRequireSession(area: 'portal' | 'admin' | 'doctor' | 'nurse') {
   const router = useRouter();
   const { status, user, setStatus } = useAuth();
 
@@ -66,13 +67,12 @@ export function useRequireSession(area: 'portal' | 'admin') {
   }, [status, setStatus]);
 
   useEffect(() => {
-    if (status === 'anonymous') router.replace(`/?next=/${area}`);
-    if (status === 'authenticated' && user) {
-      const isPatient = user.role === 'PATIENT';
-      if (area === 'portal' && !isPatient) router.replace(homeFor(user));
-      if (area === 'admin' && isPatient) router.replace('/portal');
-    }
+    const portal: Portal = area === 'portal' ? 'patient' : area;
+    if (status === 'anonymous') router.replace(`${loginPathFor(portal)}?next=${encodeURIComponent(location.pathname)}`);
+    // Wrong interface for this role → send the user to their own one (the API enforces access regardless).
+    if (status === 'authenticated' && user && portalFor(user.role) !== portal) router.replace(homeFor(user));
   }, [status, user, area, router]);
 
-  return { ready: status === 'authenticated' && !!user, user };
+  const portal: Portal = area === 'portal' ? 'patient' : area;
+  return { ready: status === 'authenticated' && !!user && portalFor(user.role) === portal, user };
 }

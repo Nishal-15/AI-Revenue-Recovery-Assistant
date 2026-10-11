@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import {
   can,
   allergySchema,
@@ -44,6 +45,26 @@ export class PatientsController {
   @RequirePermissions('patient:search')
   list(@Query(new ZodPipe(pageQuery)) q: z.infer<typeof pageQuery>) {
     return this.patients.list(q);
+  }
+
+  /**
+   * Identify a patient with minimum data (name, Patient ID, birth year, last 4 phone digits).
+   * Used by nurses to pick the right patient for an upload — no clinical or contact data.
+   */
+  @Get('identify')
+  @RequirePermissions('patient:identify')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Audit({ action: 'patient.identify', entityType: 'Patient' })
+  async identify(@Query(new ZodPipe(patientSearchSchema)) q: z.infer<typeof patientSearchSchema>) {
+    const hits = await this.patients.search(q.q, Math.min(q.limit, 10));
+    return hits.map((h) => ({
+      id: h.id,
+      patientCode: h.patientCode,
+      firstName: h.firstName,
+      lastName: h.lastName,
+      birthYear: h.dateOfBirth ? new Date(h.dateOfBirth).getUTCFullYear() : null,
+      phoneLast4: h.phone ? h.phone.slice(-4) : null,
+    }));
   }
 
   @Get('search')

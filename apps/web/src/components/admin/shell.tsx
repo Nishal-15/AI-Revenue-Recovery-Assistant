@@ -11,9 +11,12 @@ import { api, API_BASE } from '@/lib/api/client';
 import { useRequireSession } from '@/lib/api/hooks';
 import { isDemo } from '@/lib/site-config';
 import { cn, titleCase } from '@/lib/utils';
-import { useAuth } from '@/stores/auth-store';
+import { loginPathFor, useAuth } from '@/stores/auth-store';
 
-const NAV: { href: string; label: string; Icon: typeof LayoutDashboard; perm?: Permission }[] = [
+type NavItem = { href: string; label: string; Icon: typeof LayoutDashboard; perm?: Permission };
+
+/** Super Admin and office staff (Clinic Admin, Receptionist, Finance). */
+const ADMIN_NAV: NavItem[] = [
   { href: '/admin', label: 'Dashboard', Icon: LayoutDashboard },
   { href: '/admin/appointments', label: 'Appointments', Icon: CalendarClock, perm: 'appointment:read' },
   { href: '/admin/requests', label: 'Visit requests', Icon: Inbox, perm: 'appointment:read' },
@@ -27,6 +30,24 @@ const NAV: { href: string; label: string; Icon: typeof LayoutDashboard; perm?: P
   { href: '/admin/staff', label: 'Staff', Icon: UserCog, perm: 'user:manage' },
   { href: '/admin/audit', label: 'Audit log', Icon: ScrollText, perm: 'audit:read' },
 ];
+
+/** Doctor portal: own diary, own requests, phone lookup, patient records. */
+const DOCTOR_NAV: NavItem[] = [
+  { href: '/doctor', label: "Today's patients", Icon: LayoutDashboard },
+  { href: '/doctor/requests', label: 'Visit requests', Icon: Inbox },
+  { href: '/doctor/appointments', label: 'Appointments', Icon: CalendarClock },
+  { href: '/doctor/patients', label: 'Patients', Icon: Users },
+];
+
+/** Nurse portal: identify the patient and upload documents — nothing else. */
+const NURSE_NAV: NavItem[] = [{ href: '/nurse', label: 'Upload documents', Icon: Upload }];
+
+const AREAS = {
+  admin: { nav: ADMIN_NAV, home: '/admin', label: 'Dental OS', search: '/admin/patients' },
+  doctor: { nav: DOCTOR_NAV, home: '/doctor', label: 'Doctor', search: '/doctor/patients' },
+  nurse: { nav: NURSE_NAV, home: '/nurse', label: 'Nurse', search: null },
+} as const;
+export type StaffArea = keyof typeof AREAS;
 
 interface AdminEvent {
   type: string;
@@ -72,7 +93,13 @@ function useAdminEvents(enabled: boolean) {
 }
 
 export function AdminShell({ children }: { children: ReactNode }) {
-  const { ready, user } = useRequireSession('admin');
+  return <StaffShell area="admin">{children}</StaffShell>;
+}
+
+/** Shared chrome for the staff portals; each area has its own navigation and home. */
+export function StaffShell({ children, area }: { children: ReactNode; area: StaffArea }) {
+  const cfg = AREAS[area];
+  const { ready, user } = useRequireSession(area);
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -90,11 +117,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
     );
   }
 
-  const items = NAV.filter((n) => !n.perm || can(user.role, n.perm));
+  const items = cfg.nav.filter((n) => !n.perm || can(user.role, n.perm));
   const logout = async () => {
     await api.post('/auth/logout').catch(() => undefined);
     useAuth.getState().clear();
-    router.replace('/login');
+    router.replace(loginPathFor(area));
   };
 
   return (
@@ -109,7 +136,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
           <Monogram className="text-porcelain-50" />
           <div className="leading-tight">
             <p className="font-display text-xl">äesthetiq</p>
-            <p className="text-[0.6rem] tracking-[0.3em] text-champagne-300 uppercase">Dental OS</p>
+            <p className="text-[0.6rem] tracking-[0.3em] text-champagne-300 uppercase">{cfg.label === 'Dental OS' ? 'Dental OS' : `Dental OS · ${cfg.label}`}</p>
           </div>
           <button type="button" className="ml-auto lg:hidden" onClick={() => setOpen(false)} aria-label="Close navigation">
             <X className="size-5" />
@@ -117,7 +144,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         </div>
         <nav aria-label="Workspace" className="flex-1 space-y-0.5 overflow-y-auto px-3">
           {items.map(({ href, label, Icon }) => {
-            const active = href === '/admin' ? pathname === '/admin' : pathname.startsWith(href);
+            const active = href === cfg.home ? pathname === cfg.home : pathname.startsWith(href);
             return (
               <Link
                 key={href}
@@ -147,13 +174,13 @@ export function AdminShell({ children }: { children: ReactNode }) {
           <button type="button" className="lg:hidden" onClick={() => setOpen(true)} aria-label="Open navigation">
             <Menu className="size-5" />
           </button>
-          {can(user.role, 'patient:search') && (
+          {cfg.search && can(user.role, 'patient:search') && (
             <form
               role="search"
               className="flex max-w-md flex-1 items-center gap-2 rounded-full bg-white px-4 py-2 shadow-soft"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (q.trim().length >= 2) router.push(`/admin/patients?q=${encodeURIComponent(q.trim())}`);
+                if (q.trim().length >= 2) router.push(`${cfg.search}?q=${encodeURIComponent(q.trim())}`);
               }}
             >
               <Search className="size-4 text-ink-400" aria-hidden />
@@ -176,7 +203,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
                     <p className="p-4 text-sm text-ink-400">{isDemo ? 'Live alerts stream from the API in production.' : 'No new alerts.'}</p>
                   ) : (
                     events.map((e, i) => (
-                      <Link key={i} href={e.link ?? '/admin'} className="block rounded-xl p-3 hover:bg-porcelain-100" onClick={() => setBellOpen(false)}>
+                      <Link key={i} href={e.link ?? cfg.home} className="block rounded-xl p-3 hover:bg-porcelain-100" onClick={() => setBellOpen(false)}>
                         <p className="text-sm font-medium text-ink-900">{e.title}</p>
                         {e.body && <p className="text-xs text-ink-500">{e.body}</p>}
                       </Link>

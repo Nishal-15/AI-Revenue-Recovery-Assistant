@@ -10,6 +10,7 @@ import { PageTitle, statusTone } from '@/components/admin/shell';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, EmptyState, Skeleton } from '@/components/ui/primitives';
 import { useApiQuery } from '@/lib/api/hooks';
+import { useAreaBase } from '@/lib/area';
 import type { AppointmentDTO, Paged } from '@/lib/api/types';
 import { CLINIC_TZ, cn, fmtDateTime, titleCase } from '@/lib/utils';
 import { useAuth } from '@/stores/auth-store';
@@ -22,6 +23,7 @@ const TABS = [
 ] as const;
 
 function AppointmentsInner() {
+  const base = useAreaBase();
   const role = useAuth((s) => s.user!.role);
   const params = useSearchParams();
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>((params.get('status') as 'PENDING') ?? 'PENDING');
@@ -41,7 +43,7 @@ function AppointmentsInner() {
         actions={
           can(role, 'appointment:create') && (
             <Button asChild variant="ink" size="sm">
-              <Link href="/admin/appointments/new">
+              <Link href={`${base}/appointments/new`}>
                 <CalendarPlus /> New appointment
               </Link>
             </Button>
@@ -82,7 +84,7 @@ function AppointmentsInner() {
             <div className="min-w-0 flex-1">
               <p className="font-medium text-ink-900">
                 {a.patient?.id ? (
-                  <Link href={`/admin/patients/${a.patient.id}`} className="hover:underline">
+                  <Link href={`${base}/patients/${a.patient.id}`} className="hover:underline">
                     {a.patient.firstName} {a.patient.lastName}
                   </Link>
                 ) : null}{' '}

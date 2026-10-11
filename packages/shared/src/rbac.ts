@@ -31,6 +31,10 @@ export const PERMISSIONS = [
   'patient:read',
   'patient:update',
   'patient:search',
+  /** Minimal identification (name, Patient ID, birth year, masked phone) — e.g. a nurse picking the right patient for an upload. */
+  'patient:identify',
+  /** Exact phone-number lookup that opens the full clinical profile (Super Admin, Doctor). */
+  'patient:lookup',
   'record:read',
   'record:write',
   'clinical-note:write',
@@ -40,6 +44,8 @@ export const PERMISSIONS = [
   'prescription:write',
   'file:upload',
   'file:read',
+  /** Release a document to the patient's portal, or archive it (no hard deletes). */
+  'document:release',
   // Scheduling
   'appointment:read',
   'appointment:create',
@@ -88,21 +94,20 @@ const RECEPTIONIST: Permission[] = [
   'billing:read',
   'payment:record',
   'notification:send',
+  'patient:identify',
 ];
 
-const NURSE: Permission[] = [
-  'patient:read',
-  'patient:search',
-  'record:read',
-  'treatment-plan:read',
-  // Nurses upload X-rays, lab reports, records and photos but can't open or download them.
-  'file:upload',
-  'appointment:read',
-  'appointment:check-in',
-  'waiting-room:manage',
-];
+/**
+ * Nurse: identify the right patient and upload documents — nothing more by default.
+ * No record/treatment-plan reading, no file viewing or downloading, no appointment data.
+ * Any extra nurse access must be granted here explicitly, never by accident.
+ */
+const NURSE: Permission[] = ['patient:identify', 'file:upload'];
 
 const DOCTOR: Permission[] = [
+  'patient:identify',
+  'patient:lookup',
+  'document:release',
   'patient:read',
   'patient:update',
   'patient:search',
@@ -116,9 +121,10 @@ const DOCTOR: Permission[] = [
   'file:upload',
   'file:read',
   'appointment:read',
-  // Doctors book, confirm, decline and reschedule in their own diary (enforced per appointment in the API).
+  // Doctors book, confirm, decline, reschedule and cancel in their own diary (enforced per appointment in the API).
   'appointment:create',
   'appointment:approve',
+  'appointment:cancel',
   'appointment:reschedule',
   'appointment:check-in',
   'waiting-room:manage',
@@ -143,9 +149,9 @@ const PATIENT: Permission[] = ['self:read', 'self:book', 'self:consent'];
  * Patient files (X-rays, lab reports, records, photos): uploaded by Super Admin,
  * Doctor and Nurse; opened/downloaded only by Super Admin and Doctor.
  */
-const FILE_PERMISSIONS: readonly Permission[] = ['file:upload', 'file:read'];
+const FILE_PERMISSIONS: readonly Permission[] = ['file:upload', 'file:read', 'document:release', 'patient:lookup'];
 
-/** Clinic Admin runs the clinic: everything except platform-level settings and patient files. */
+/** Clinic Admin runs the clinic: everything except platform-level settings, patient files and clinical phone lookup. */
 const CLINIC_ADMIN: Permission[] = PERMISSIONS.filter((p) => !p.startsWith('self:') && p !== 'settings:manage' && !FILE_PERMISSIONS.includes(p));
 
 export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
@@ -180,3 +186,14 @@ export function isStaff(role: Role): boolean {
 export function mfaRequiredFor(role: Role): boolean {
   return isStaff(role);
 }
+
+/** Which interface a role signs in to. The API enforces permissions; this only routes people. */
+export type Portal = 'admin' | 'doctor' | 'nurse' | 'patient';
+export function portalFor(role: Role): Portal {
+  if (role === 'PATIENT') return 'patient';
+  if (role === 'DOCTOR') return 'doctor';
+  if (role === 'NURSE') return 'nurse';
+  return 'admin';
+}
+/** Home path of each portal in the web app. */
+export const PORTAL_HOME: Record<Portal, string> = { admin: '/admin', doctor: '/doctor', nurse: '/nurse', patient: '/portal' };

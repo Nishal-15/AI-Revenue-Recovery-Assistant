@@ -19,6 +19,8 @@ import { ZodPipe } from '../../common/zod.pipe';
 import { AppointmentsService } from './appointments.service';
 import { WaitingRoomService } from './waiting-room.service';
 
+const dayQuery = z.object({ date: z.iso.date().optional(), doctorId: z.string().max(40).optional() });
+
 const staffBookingSchema = bookingRequestSchema.extend({
   patientId: z.string().optional(),
   consentToContact: z.boolean().default(true),
@@ -52,8 +54,17 @@ export class AppointmentsController {
   @Get()
   @ApiBearerAuth()
   @RequirePermissions('appointment:read')
-  list(@Query(new ZodPipe(appointmentListQuerySchema)) q: z.infer<typeof appointmentListQuerySchema>) {
-    return this.appointments.list(q);
+  list(@Query(new ZodPipe(appointmentListQuerySchema)) q: z.infer<typeof appointmentListQuerySchema>, @CurrentUser() user: AuthUser) {
+    return this.appointments.list(q, user);
+  }
+
+  /** A doctor's day (clinic-local): appointments of every status + pending requests. */
+  @Get('day')
+  @ApiBearerAuth()
+  @RequirePermissions('appointment:read')
+  @Audit({ action: 'schedule.day.read', entityType: 'Doctor' })
+  day(@Query(new ZodPipe(dayQuery)) q: z.infer<typeof dayQuery>, @CurrentUser() user: AuthUser) {
+    return this.appointments.daySchedule(user, q);
   }
 
   @Get(':id')

@@ -28,7 +28,7 @@ interface Item {
  * Used by Nurse, Doctor and Super Admin. After upload the uploader only sees a receipt;
  * opening files is limited to Doctor and Super Admin (enforced by the API).
  */
-export function FileUploader({ patient: fixedPatient, canView }: { patient?: PatientSummary; canView: boolean }) {
+export function FileUploader({ patient: fixedPatient, canView, identify }: { patient?: PatientSummary; canView: boolean; identify?: boolean }) {
   const qc = useQueryClient();
   const [patient, setPatient] = useState<PatientSummary | undefined>(fixedPatient);
   const [kind, setKind] = useState<Kind>('XRAY');
@@ -67,6 +67,7 @@ export function FileUploader({ patient: fixedPatient, canView }: { patient?: Pat
       {!fixedPatient && (
         <Field label="Patient" htmlFor="up-patient">
           <PatientPicker
+            identify={identify}
             id="up-patient"
             value={patient}
             onChange={(p) => {

@@ -16,6 +16,7 @@ import { Badge, Card, CardContent, CardHeader, CardTitle, EmptyState, Field, Inp
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/radix';
 import { api, ApiError, download } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/hooks';
+import { useAreaBase } from '@/lib/area';
 import type { AppointmentDTO, FileDTO, InvoiceDTO, Paged, PrescriptionDTO, TreatmentPlanDTO } from '@/lib/api/types';
 import { isDemo } from '@/lib/site-config';
 import { fmtDate, fmtDateTime, inr, titleCase } from '@/lib/utils';
@@ -56,6 +57,7 @@ interface Timeline {
 const age = (dob?: string | null) => (dob ? Math.floor((Date.now() - new Date(dob).getTime()) / 31_557_600_000) : null);
 
 export default function PatientRecordPage({ params }: { params: Promise<{ id: string }> }) {
+  const base = useAreaBase();
   const { id } = use(params);
   const role = useAuth((s) => s.user!.role);
   const p = useApiQuery<PatientDetail>(['patient', id], `/patients/${id}`);
@@ -78,7 +80,7 @@ export default function PatientRecordPage({ params }: { params: Promise<{ id: st
           <div className="flex gap-2">
             {can(role, 'appointment:create') && (
               <Button asChild size="sm" variant="ink">
-                <Link href={`/admin/appointments/new?patientId=${pt.id}`}>
+                <Link href={`${base}/appointments/new?patientId=${pt.id}`}>
                   <CalendarPlus /> Book
                 </Link>
               </Button>

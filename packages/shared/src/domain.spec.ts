@@ -1,7 +1,7 @@
 import { assertTransition, canTransition, generateBookingReference } from './appointments';
 import { computeInvoice, emiSchedule } from './billing';
 import { financialYearLabel, formatInvoiceNumber, formatPatientCode, parsePatientCode } from './identifiers';
-import { can, canManageRole, mfaRequiredFor } from './rbac';
+import { can, canManageRole, mfaRequiredFor, portalFor, ROLE_PERMISSIONS } from './rbac';
 import { predictNoShow, trainNoShowModel } from './scheduling/no-show';
 import { bookingRequestSchema, registerPatientSchema } from './schemas';
 
@@ -65,6 +65,28 @@ describe('rbac', () => {
     for (const r of ['CLINIC_ADMIN', 'RECEPTIONIST', 'FINANCE', 'PATIENT'] as const) {
       expect(can(r, 'file:upload')).toBe(false);
       expect(can(r, 'file:read')).toBe(false);
+    }
+  });
+
+  it('limits nurses to identifying patients and uploading', () => {
+    expect([...ROLE_PERMISSIONS.NURSE].sort()).toEqual(['file:upload', 'patient:identify']);
+    for (const p of ['patient:read', 'record:read', 'treatment-plan:read', 'file:read', 'patient:search', 'patient:lookup', 'appointment:read'] as const) expect(can('NURSE', p)).toBe(false);
+  });
+
+  it('routes each role to its own portal', () => {
+    expect(portalFor('SUPER_ADMIN')).toBe('admin');
+    expect(portalFor('CLINIC_ADMIN')).toBe('admin');
+    expect(portalFor('RECEPTIONIST')).toBe('admin');
+    expect(portalFor('DOCTOR')).toBe('doctor');
+    expect(portalFor('NURSE')).toBe('nurse');
+    expect(portalFor('PATIENT')).toBe('patient');
+  });
+
+  it('keeps clinical phone lookup and document release to Super Admin and Doctor', () => {
+    for (const p of ['patient:lookup', 'document:release'] as const) {
+      expect(can('SUPER_ADMIN', p)).toBe(true);
+      expect(can('DOCTOR', p)).toBe(true);
+      for (const r of ['CLINIC_ADMIN', 'RECEPTIONIST', 'NURSE', 'FINANCE', 'PATIENT'] as const) expect(can(r, p)).toBe(false);
     }
   });
 

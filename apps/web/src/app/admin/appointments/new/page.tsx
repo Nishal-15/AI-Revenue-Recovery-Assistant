@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, EmptyState, Field, Select, Skeleton, Textarea } from '@/components/ui/primitives';
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/hooks';
+import { useAreaBase } from '@/lib/area';
 import type { AppointmentDTO, AvailabilityDTO, DoctorDTO, PatientSummary, ServiceDTO, SlotDTO } from '@/lib/api/types';
 import { CLINIC_TZ, fmt, fmtDateTime } from '@/lib/utils';
 import { useAuth } from '@/stores/auth-store';
@@ -23,6 +24,7 @@ import { useAuth } from '@/stores/auth-store';
  * Staff bookings are confirmed immediately.
  */
 function NewAppointment() {
+  const base = useAreaBase();
   const params = useSearchParams();
   const role = useAuth((s) => s.user!.role);
   // Doctors book into their own diary only (the API enforces this too).
@@ -100,7 +102,7 @@ function NewAppointment() {
         </p>
         <div className="mt-6 flex justify-center gap-2">
           <Button asChild variant="ink">
-            <Link href="/admin/appointments">View appointments</Link>
+            <Link href={`${base}/appointments`}>View appointments</Link>
           </Button>
           <Button
             variant="outline"
@@ -124,7 +126,7 @@ function NewAppointment() {
         subtitle="Front-desk booking for a registered patient. Confirmed immediately."
         actions={
           <Button asChild size="sm" variant="ghost">
-            <Link href="/admin/appointments">
+            <Link href={`${base}/appointments`}>
               <ArrowLeft /> Back
             </Link>
           </Button>

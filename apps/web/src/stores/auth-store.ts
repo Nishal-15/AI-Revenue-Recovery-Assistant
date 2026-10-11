@@ -1,5 +1,6 @@
 'use client';
 
+import { PORTAL_HOME, portalFor, type Portal } from '@aesthetiq/shared';
 import { create } from 'zustand';
 import type { PublicUser, SessionPayload } from '@/lib/api/types';
 
@@ -28,4 +29,7 @@ export const useAuth = create<AuthState>((set) => ({
   clear: () => set({ accessToken: null, user: null, status: 'anonymous' }),
 }));
 
-export const homeFor = (u: PublicUser) => (u.role === 'PATIENT' ? '/portal' : '/admin');
+/** Each role's own interface: Super Admin & office staff → /admin, Doctor → /doctor, Nurse → /nurse, Patient → /portal. */
+export const homeFor = (u: PublicUser) => PORTAL_HOME[portalFor(u.role)];
+/** Sign-in page of each portal. */
+export const loginPathFor = (portal: Portal) => (portal === 'patient' ? '/patient/login' : `/${portal}/login`);

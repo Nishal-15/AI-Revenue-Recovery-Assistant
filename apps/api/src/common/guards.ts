@@ -2,16 +2,23 @@ import {
   CanActivate,
   ExecutionContext,
   ForbiddenException,
+  Inject,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { canAll, mfaRequiredFor, type Permission } from '@aesthetiq/shared';
 import type { Request } from 'express';
+import type Redis from 'ioredis';
 import { env } from '../config/env';
 import type { AccessTokenClaims, AuthUser } from './auth-user';
 import { ALLOW_MFA_PENDING, IS_PUBLIC, PERMISSIONS_KEY } from './decorators';
+import { REDIS } from '../redis/redis.module';
+
+/** Redis key: access tokens issued at or before this time (ms) are no longer accepted for the user. */
+export const revokedBeforeKey = (userId: string) => `auth:revoked-before:${userId}`;
 
 /**
  * Global authentication guard. Verifies the bearer access token (HS256, 15 min)
@@ -22,6 +29,7 @@ export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly jwt: JwtService,
+    @Optional() @Inject(REDIS) private readonly redis?: Redis,
   ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
@@ -47,6 +55,15 @@ export class JwtAuthGuard implements CanActivate {
     } catch {
       if (isPublic) return true; // public routes ignore stale tokens
       throw new UnauthorizedException('Session expired');
+    }
+
+    // Role change, suspension, password reset or "sign out everywhere": tokens issued before it stop working at once.
+    if (this.redis) {
+      const cut = Number(await this.redis.get(revokedBeforeKey(claims.sub)).catch(() => null));
+      if (cut && ((claims as AccessTokenClaims & { iat?: number }).iat ?? 0) * 1000 <= cut) {
+        if (isPublic) return true;
+        throw new UnauthorizedException('Your access has changed. Please sign in again.');
+      }
     }
 
     req.user = {

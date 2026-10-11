@@ -247,7 +247,7 @@ export class AuthService {
 
   async registerPatient(input: RegisterPatientInput, meta: RequestMeta): Promise<SessionResult> {
     const exists = await this.prisma.user.findUnique({ where: { email: input.email } });
-    if (exists) throw new ConflictException('An account with this email already exists. Try signing in.');
+    if (exists) throw new ConflictException('We couldn’t create an account with these details. If you already have one, sign in or reset your password.');
     const passwordHash = await this.hashPassword(input.password);
 
     const userId = await this.prisma.$transaction(async (tx) => {

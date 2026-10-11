@@ -6,15 +6,35 @@ import { Input } from '@/components/ui/primitives';
 import { useApiQuery } from '@/lib/api/hooks';
 import type { PatientSummary } from '@/lib/api/types';
 
-/** Search-as-you-type patient selector (name, mobile or Patient ID) backed by /patients/search. */
-export function PatientPicker({ id, value, onChange }: { id: string; value?: PatientSummary; onChange: (p?: PatientSummary) => void }) {
+interface IdentifyHit {
+  id: string;
+  patientCode: string;
+  firstName: string;
+  lastName: string;
+  birthYear: number | null;
+  phoneLast4: string | null;
+}
+
+/**
+ * Search-as-you-type patient selector (name, mobile or Patient ID).
+ * `identify` mode (nurses) uses /patients/identify, which returns only what is needed to pick
+ * the right person: name, Patient ID, birth year and the last 4 phone digits.
+ */
+export function PatientPicker({ id, value, onChange, identify }: { id: string; value?: PatientSummary; onChange: (p?: PatientSummary) => void; identify?: boolean }) {
   const [q, setQ] = useState('');
   const [term, setTerm] = useState('');
   useEffect(() => {
     const t = setTimeout(() => setTerm(q.trim()), 250);
     return () => clearTimeout(t);
   }, [q]);
-  const res = useApiQuery<PatientSummary[]>(['patients', 'search', term], term.length >= 2 && !value ? `/patients/search?q=${encodeURIComponent(term)}` : null);
+  const search = useApiQuery<PatientSummary[]>(['patients', 'search', term], !identify && term.length >= 2 && !value ? `/patients/search?q=${encodeURIComponent(term)}` : null);
+  const ident = useApiQuery<IdentifyHit[]>(['patients', 'identify', term], identify && term.length >= 2 && !value ? `/patients/identify?q=${encodeURIComponent(term)}` : null);
+  const res = identify
+    ? {
+        ...ident,
+        data: ident.data?.map((h) => ({ id: h.id, patientCode: h.patientCode, firstName: h.firstName, lastName: h.lastName, phone: h.phoneLast4 ? `•••• ${h.phoneLast4}` : '—', birthYear: h.birthYear })),
+      }
+    : search;
 
   if (value) {
     return (
@@ -47,6 +67,7 @@ export function PatientPicker({ id, value, onChange }: { id: string; value?: Pat
                   {p.firstName} {p.lastName}
                 </span>{' '}
                 <span className="font-mono text-xs text-ink-400">{p.patientCode}</span> <span className="text-xs text-ink-400">· {p.phone}</span>
+                {'birthYear' in p && p.birthYear ? <span className="text-xs text-ink-400"> · born {String(p.birthYear)}</span> : null}
               </button>
             </li>
           ))}

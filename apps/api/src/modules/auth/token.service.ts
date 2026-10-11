@@ -1,4 +1,7 @@
-import { HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
+import { HttpException, HttpStatus, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import type Redis from 'ioredis';
+import { revokedBeforeKey } from '../../common/guards';
+import { REDIS } from '../../redis/redis.module';
 import { JwtService } from '@nestjs/jwt';
 import type { Role } from '@aesthetiq/shared';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -29,6 +32,7 @@ export class TokenService {
     private readonly jwt: JwtService,
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
   signAccess(subject: TokenSubject, sessionId: string, mfa: boolean): string {
@@ -140,5 +144,7 @@ export class TokenService {
 
   async revokeAllForUser(userId: string) {
     await this.prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+    // Also cut off access tokens already issued (they would otherwise live up to JWT_ACCESS_TTL_SECONDS).
+    await this.redis.set(revokedBeforeKey(userId), String(Date.now()), 'EX', env().JWT_ACCESS_TTL_SECONDS + 60);
   }
 }

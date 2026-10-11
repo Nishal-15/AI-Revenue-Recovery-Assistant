@@ -20,7 +20,21 @@ const DEMO_LOGINS = [
   ['asha@demo.aesthetiq', 'Patient'],
 ] as const;
 
-export function LoginForm() {
+const PORTAL_COPY = {
+  admin: { eyebrow: 'Dental OS · Administration', title: 'Admin sign in', sub: 'For the Super Admin and clinic office team. A sign-in code is emailed after your password.' },
+  doctor: { eyebrow: 'Dental OS · Doctors', title: 'Doctor sign in', sub: 'Your schedule, requests and patient records. A sign-in code is emailed after your password.' },
+  nurse: { eyebrow: 'Dental OS · Nursing', title: 'Nurse sign in', sub: 'Upload X-rays, lab reports and case sheets. A sign-in code is emailed after your password.' },
+  patient: { eyebrow: 'Patient portal', title: 'Patient sign in', sub: 'Request visits, see your appointments and your documents.' },
+  any: { eyebrow: 'Dental OS', title: 'Sign in', sub: 'Clinic staff and patients sign in here. You’ll be taken to your dashboard.' },
+} as const;
+
+/**
+ * One sign-in form for every portal (one authentication system). After sign-in the user
+ * is always sent to the dashboard of their ACTUAL role — the portal they started from is
+ * only a starting point and grants nothing.
+ */
+export function LoginForm({ portal = 'any' }: { portal?: keyof typeof PORTAL_COPY }) {
+  const copy = PORTAL_COPY[portal];
   const router = useRouter();
   const params = useSearchParams();
   const setSession = useAuth((s) => s.setSession);
@@ -48,8 +62,10 @@ export function LoginForm() {
     setSession(s);
     const next = params.get('next');
     // only same-site relative redirects (prevents open-redirects)
-    const safeNext = next && next.startsWith('/') && !next.startsWith('//') ? next : null;
-    router.replace(safeNext ?? homeFor(s.user));
+    const home = homeFor(s.user);
+    // Only follow ?next= inside the user's own portal; never into another role's interface.
+    const safeNext = next && next.startsWith('/') && !next.startsWith('//') && (next === home || next.startsWith(`${home}/`)) ? next : null;
+    router.replace(safeNext ?? home);
   };
 
   async function login(email: string, password: string) {
@@ -118,9 +134,9 @@ export function LoginForm() {
     <div>
       {stage === 'password' && (
         <>
-          <p className="eyebrow text-champagne-700">Dental OS</p>
-          <h1 className="mt-3 text-5xl text-ink-900">Sign in</h1>
-          <p className="mt-3 text-ink-500">Clinic staff and patients sign in here. You’ll be taken to your dashboard.</p>
+          <p className="eyebrow text-champagne-700">{copy.eyebrow}</p>
+          <h1 className="mt-3 text-5xl text-ink-900">{copy.title}</h1>
+          <p className="mt-3 text-ink-500">{copy.sub}</p>
           <form
             className="mt-10 space-y-5"
             onSubmit={(e) => {
@@ -148,9 +164,11 @@ export function LoginForm() {
             <button type="button" onClick={() => setStage('forgot')} className="text-ink-500 hover:text-ink-900">
               Forgot password?
             </button>
-            <Link href="/register" className="font-semibold text-champagne-700">
-              New patient? Create account
-            </Link>
+            {(portal === 'patient' || portal === 'any') && (
+              <Link href="/register" className="font-semibold text-champagne-700">
+                New patient? Create account
+              </Link>
+            )}
           </div>
           {isDemo && (
             <div className="mt-10 rounded-2xl border border-dashed border-champagne-500/50 bg-champagne-200/20 p-5">

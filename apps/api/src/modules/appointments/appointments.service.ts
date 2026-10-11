@@ -11,7 +11,9 @@ import {
   can,
   canTransition,
   generateBookingReference,
+  addDaysISO,
   localDateISO,
+  localToUtc,
   rescheduleAppointmentSchema,
   type AppointmentStatus,
   type BookingRequest,
@@ -287,6 +289,7 @@ export class AppointmentsService {
     const appt = await this.prisma.appointment.findUnique({ where: { id } });
     if (!appt) throw new NotFoundException('Appointment not found');
     assertPatientAccess(actor, appt.patientId);
+    this.assertOwnDiary(actor, appt.doctorId);
     const hoursAhead = (appt.startsAt.getTime() - Date.now()) / 3_600_000;
     if (actor.role === 'PATIENT' && hoursAhead < PATIENT_CHANGE_CUTOFF_HOURS) {
       throw new ForbiddenException(`Cancellations within ${PATIENT_CHANGE_CUTOFF_HOURS} hours need a call to the clinic`);
@@ -341,6 +344,7 @@ export class AppointmentsService {
     });
     if (!appt) throw new NotFoundException('Appointment not found');
     assertPatientAccess(actor, appt.patientId);
+    this.assertOwnDiary(actor, appt.doctorId);
     if (actor.role === 'PATIENT') {
       const { internalNotes: _i, noShowRisk: _r, noShowDrivers: _d, ...safe } = appt;
       return safe;
@@ -348,15 +352,42 @@ export class AppointmentsService {
     return appt;
   }
 
-  async list(q: ListQuery) {
+  /**
+   * One clinic-local day for one doctor: every appointment that day (any status) plus the
+   * doctor's open requests. "Today" is computed here, in the clinic timezone — never in the browser.
+   * Doctors get their own diary only; admins/front desk may pick a doctor.
+   */
+  async daySchedule(actor: AuthUser, q: { date?: string; doctorId?: string }) {
+    const tz = env().CLINIC_TIMEZONE;
+    const date = q.date ?? localDateISO(new Date(), tz);
+    let doctorId = q.doctorId;
+    if (actor.role === 'DOCTOR') {
+      if (q.doctorId && q.doctorId !== actor.doctorId) throw new ForbiddenException('Doctors can only view their own schedule');
+      doctorId = actor.doctorId;
+    }
+    if (!doctorId) throw new BadRequestException('Choose a doctor');
+    const from = localToUtc(date, 0, tz);
+    const to = localToUtc(addDaysISO(date, 1), 0, tz);
+    const [doctor, appointments, pending] = await Promise.all([
+      this.prisma.doctor.findUnique({ where: { id: doctorId }, select: { id: true, displayName: true, title: true } }),
+      this.prisma.appointment.findMany({ where: { doctorId, startsAt: { gte: from, lt: to } }, include: detailInclude, orderBy: { startsAt: 'asc' } }),
+      this.prisma.appointment.findMany({ where: { doctorId, status: 'PENDING', startsAt: { gte: new Date() } }, include: detailInclude, orderBy: { startsAt: 'asc' }, take: 50 }),
+    ]);
+    if (!doctor) throw new NotFoundException('Doctor not found');
+    return { date, timeZone: tz, doctor, appointments, pendingAppointments: pending };
+  }
+
+  async list(q: ListQuery, actor?: AuthUser) {
     const tz = env().CLINIC_TIMEZONE;
     const where: Prisma.AppointmentWhereInput = {
       status: q.status,
-      doctorId: q.doctorId,
+      // Doctors only ever see their own diary.
+      doctorId: actor?.role === 'DOCTOR' ? actor.doctorId : q.doctorId,
       patientId: q.patientId,
+      // Date filters are clinic-local calendar days (not UTC, not the browser's timezone).
       startsAt: {
-        gte: q.from ? new Date(`${q.from}T00:00:00Z`) : undefined,
-        lt: q.to ? new Date(new Date(`${q.to}T00:00:00Z`).getTime() + 86_400_000) : undefined,
+        gte: q.from ? localToUtc(q.from, 0, tz) : undefined,
+        lt: q.to ? localToUtc(addDaysISO(q.to, 1), 0, tz) : undefined,
       },
     };
     const [items, total] = await Promise.all([

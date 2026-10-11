@@ -12,11 +12,13 @@ import { Card, EmptyState, Field, Input, Select, Skeleton } from '@/components/u
 import { Dialog, DialogContent } from '@/components/ui/radix';
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/hooks';
+import { useAreaBase } from '@/lib/area';
 import type { Paged, PatientSummary } from '@/lib/api/types';
 import { fmtDate } from '@/lib/utils';
 import { useAuth } from '@/stores/auth-store';
 
 function PatientsInner() {
+  const base = useAreaBase();
   const params = useSearchParams();
   const router = useRouter();
   const role = useAuth((s) => s.user!.role);
@@ -56,7 +58,7 @@ function PatientsInner() {
         onSubmit={(e) => {
           e.preventDefault();
           setTerm(q.trim());
-          router.replace(`/admin/patients${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`);
+          router.replace(`${base}/patients${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`);
         }}
       >
         <label htmlFor="patient-search" className="sr-only">
@@ -125,7 +127,7 @@ function PatientsInner() {
               <tr key={p.id} className="hover:bg-porcelain-50">
                 <td className="px-5 py-3 font-mono text-xs text-ink-500">{p.patientCode}</td>
                 <td className="px-5 py-3">
-                  <Link href={`/admin/patients/${p.id}`} className="font-medium text-ink-900 hover:underline">
+                  <Link href={`${base}/patients/${p.id}`} className="font-medium text-ink-900 hover:underline">
                     {p.firstName} {p.lastName}
                   </Link>
                 </td>
@@ -161,6 +163,7 @@ function PatientsInner() {
 }
 
 function RegisterDialog({ onClose }: { onClose: () => void }) {
+  const base = useAreaBase();
   const router = useRouter();
   const qc = useQueryClient();
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -179,7 +182,7 @@ function RegisterDialog({ onClose }: { onClose: () => void }) {
             try {
               const p = await api.post<{ id: string }>('/patients', parsed.data);
               await qc.invalidateQueries({ queryKey: ['patients'] });
-              router.push(`/admin/patients/${p.id}`);
+              router.push(`${base}/patients/${p.id}`);
             } catch (err) {
               setErrors({ form: err instanceof ApiError ? err.message : 'Could not register' });
             } finally {

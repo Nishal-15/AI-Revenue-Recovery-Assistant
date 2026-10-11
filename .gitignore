@@ -18,3 +18,4 @@ infra/terraform/**/*.tfvars
 
 # Encrypted patient files (STORAGE_DRIVER=local) — never commit
 /storage/
+.next-verify/

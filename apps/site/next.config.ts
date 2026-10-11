@@ -48,6 +48,8 @@ const securityHeaders = [
 const config: NextConfig = {
   // Docker images use the standalone server; Vercel builds its own output.
   output: process.env.VERCEL ? undefined : 'standalone',
+  // Lets verification builds use a separate folder without disturbing a running dev server.
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   outputFileTracingRoot: MONOREPO_ROOT,
   turbopack: { root: MONOREPO_ROOT },
   poweredByHeader: false,
