@@ -11,7 +11,9 @@ Dental OS sends appointment messages through Meta's **WhatsApp Cloud API**. All 
 | Request declined | `appointment_unavailable_v1` | first name, date/time, rebooking link |
 | Rescheduled | `appointment_rescheduled_v1` | first name, service, new date/time, reference |
 | Cancelled | `appointment_cancelled_v1` | first name, date/time, rebooking link |
-| Reminder (48 h, 24 h and 2 h before) | `appointment_reminder_v1` | first name, service, date/time, doctor · **quick-reply buttons** "Confirm" and "Reschedule" |
+| Reminder (default 16 h before the confirmed time — see doc 10) | `appointment_reminder_v2` | first name, when ("tomorrow at 10:00 am"), service, doctor · **quick-reply buttons** "Confirm" and "Reschedule" |
+| Doctor reminder (same lead time) | `doctor_appointment_reminder_v1` | doctor, patient name, Patient ID, when, service |
+| Doctor's daily schedule | `doctor_daily_schedule_v1` | doctor, date, number of patients, summary ("10:00 · Name (AF-…) · Service · confirmed; …") |
 | Visit request received (patient chose a day + morning/afternoon/evening) | `visit_request_received_v1` | first name, service, day, part of day, reference |
 | Doctor fully booked → alternative times offered | `visit_request_alternatives_v1` | first name, service, day, part of day, portal link |
 | Visit request declined | `visit_request_declined_v1` | first name, service, day, portal link |

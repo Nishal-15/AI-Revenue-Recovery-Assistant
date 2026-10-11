@@ -40,7 +40,7 @@ This opens Dental OS at http://localhost:3000 with an in-browser mock API and on
 - [05 auth](docs/05-authentication.md)
 - [06 booking](docs/06-booking-workflow.md)
 - [07 Windows setup](docs/07-setup-windows.md)
-- [08 WhatsApp](docs/08-whatsapp.md) · [09 production deployment](docs/09-deploy-production.md)
+- [08 WhatsApp](docs/08-whatsapp.md) · [09 production deployment](docs/09-deploy-production.md) · [10 notifications](docs/10-notifications-and-reminders.md) · [11 test checklists](docs/11-testing-checklists.md)
 
 ## Replace before launch
 

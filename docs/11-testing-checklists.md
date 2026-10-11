@@ -1,0 +1,60 @@
+# 11 · Manual test checklists (per role, and notifications)
+
+Use **synthetic data** in a development or staging database, never real patients. The automated suite covers the same rules through the API:
+
+```bash
+npm run verify:e2e
+```
+
+It needs `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` and `E2E_OTP_LOG`; see `apps/api/scripts/verify-e2e.mjs`. The checklists below are for clicking through the screens.
+
+## Sign-in and portals
+
+- [ ] `/admin/login`, `/doctor/login`, `/nurse/login` and `/patient/login` each show their own heading. Staff get an emailed 6-digit code after the password; patients don't.
+- [ ] A doctor signing in at `/admin/login` lands on `/doctor`. A nurse lands on `/nurse`, a patient on `/portal`. Typing another portal's URL sends you back to your own.
+- [ ] Wrong password: "Incorrect email or password", identical for unknown emails. Five failures lock the account for 15 minutes.
+- [ ] Suspend a staff member in **Staff**: their open session stops working within seconds (their next click asks them to sign in).
+
+## Super Admin
+
+- [ ] Dashboard counts; **Doctor schedules** shows any doctor's day.
+- [ ] **Patients → Phone lookup** finds a patient typed as `98200 12345`, `+91 98200 12345` or `098200-12345`. Family members sharing a number appear separately.
+- [ ] Patient record → **X-rays & files**: upload, view, download, **Release** to the patient, **Withdraw**, and **Archive** with a reason. Archived items appear only with "Show archived".
+- [ ] **Visit requests**: confirm a time, offer alternatives, decline.
+- [ ] **Communications**: statuses show honestly. Without providers, messages are "Skipped".
+- [ ] **Clinic settings**: change the reminder hours or the summary time and save; the change appears in the **Audit log**.
+- [ ] **Staff**: invite a Doctor and a Nurse; a Clinic Admin can't create a Super Admin; nobody can change their own role.
+
+## Doctor
+
+- [ ] **Today's patients**: today in clinic time. Filters: confirmed, pending requests, awaiting patient, upcoming, completed, cancelled. Filtering by name, ID or phone works.
+- [ ] Requests show only **Morning / Afternoon / Evening**, never an invented time. Only confirmed visits show a confirmed time.
+- [ ] Phone search, then **Open profile** gives history, notes, chart, plans, prescriptions, files and billing on one page.
+- [ ] Confirm, reschedule and cancel work in your own diary; booking into another doctor's diary is refused.
+- [ ] The bell shows new requests, confirmations, reminders, nurse uploads and the daily summary.
+
+## Nurse
+
+- [ ] The only pages are **Upload documents** and **Notifications**.
+- [ ] Search shows only name, Patient ID, birth year and the last 4 phone digits. Uploading needs the "I have checked this is…" tick.
+- [ ] Upload several files across categories. A tick appears only after the server has stored them. A double click doesn't create two records.
+- [ ] "Your uploads for this patient" lists metadata only. There's no View or Download anywhere, and opening `/admin/...` or `/doctor/...` redirects back.
+
+## Patient
+
+- [ ] **Request a visit**: past days can't be chosen; full days and parts of the day are disabled; there's no exact-time picker.
+- [ ] **Appointments**: request statuses; choose an offered alternative; "None of these suit me".
+- [ ] **My documents**: only documents a doctor or admin **released**; view and download work.
+- [ ] Notifications: received, confirmed (with the exact time), reminder, document shared.
+- [ ] Editing another patient's ID in any URL or API call returns "not found" or "forbidden", never their data.
+
+## Reminders and notification delivery
+
+- [ ] Confirm a visit ≥ 17 h ahead: two reminder rows appear in `appointment_reminders` (PATIENT, DOCTOR), due exactly 16 h before the start.
+- [ ] Reschedule it: the old rows are `CANCELLED`; new `PENDING` rows have the new due time.
+- [ ] Cancel it: no `PENDING` rows remain.
+- [ ] Confirm a visit 4 h ahead: reminders go out on the next minute (late policy). One 2 h ahead gets `SKIPPED`.
+- [ ] Run `POST /api/v1/ops/notifications/run` twice: no duplicate messages or in-app items.
+- [ ] Set the daily summary to a time just passed: each doctor gets exactly one summary.
+- [ ] With WhatsApp configured: statuses move `SENDING → SENT → DELIVERED → READ` via the webhook. A wrong number ends in `FAILED` and the Super Admin is alerted.
+- [ ] Stop the worker before a reminder is due, then start it again: the reminder still goes out (once).
