@@ -44,7 +44,7 @@ export const PERMISSIONS = [
   'prescription:write',
   'file:upload',
   'file:read',
-  /** Release a document to the patient's portal, or archive it (no hard deletes). */
+  /** Archive a document (retention — no hard deletes). Patients never see clinical files. */
   'document:release',
   // Scheduling
   'appointment:read',
@@ -55,6 +55,9 @@ export const PERMISSIONS = [
   'appointment:check-in',
   'waiting-room:manage',
   'schedule:manage',
+  /** Follow-up review dates: see them, and schedule / reschedule / complete / cancel them. */
+  'review:read',
+  'review:manage',
   // Billing
   'billing:read',
   'billing:write',
@@ -75,7 +78,6 @@ export const PERMISSIONS = [
   'self:read',
   'self:book',
   'self:pay',
-  'self:consent',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -98,11 +100,11 @@ const RECEPTIONIST: Permission[] = [
 ];
 
 /**
- * Nurse: identify the right patient and upload documents — nothing more by default.
+ * Nurse: identify the right patient, upload documents and schedule follow-up reviews — nothing more.
  * No record/treatment-plan reading, no file viewing or downloading, no appointment data.
  * Any extra nurse access must be granted here explicitly, never by accident.
  */
-const NURSE: Permission[] = ['patient:identify', 'file:upload'];
+const NURSE: Permission[] = ['patient:identify', 'file:upload', 'review:read', 'review:manage'];
 
 const DOCTOR: Permission[] = [
   'patient:identify',
@@ -128,6 +130,8 @@ const DOCTOR: Permission[] = [
   'appointment:reschedule',
   'appointment:check-in',
   'waiting-room:manage',
+  'review:read',
+  'review:manage',
   'billing:read',
 ];
 
@@ -143,7 +147,8 @@ const FINANCE: Permission[] = [
   'treatment-plan:read',
 ];
 
-const PATIENT: Permission[] = ['self:read', 'self:book', 'self:consent'];
+/** Patients: their visits, requests, reviews (with their own reminders) and notifications — nothing else. */
+const PATIENT: Permission[] = ['self:read', 'self:book'];
 
 /**
  * Patient files (X-rays, lab reports, records, photos): uploaded by Super Admin,

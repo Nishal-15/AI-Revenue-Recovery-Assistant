@@ -3,6 +3,7 @@ import { assertTransition, canTransition, generateBookingReference } from './app
 import { computeInvoice, emiSchedule } from './billing';
 import { financialYearLabel, formatInvoiceNumber, formatPatientCode, parsePatientCode } from './identifiers';
 import { can, canManageRole, mfaRequiredFor, portalFor, ROLE_PERMISSIONS } from './rbac';
+import { reviewCreateSchema, reviewReminderAt, reviewReminderProblem, reviewUpdateSchema } from './reviews';
 import { predictNoShow, trainNoShowModel } from './scheduling/no-show';
 import { bookingRequestSchema, registerPatientSchema } from './schemas';
 
@@ -69,9 +70,37 @@ describe('rbac', () => {
     }
   });
 
-  it('limits nurses to identifying patients and uploading', () => {
-    expect([...ROLE_PERMISSIONS.NURSE].sort()).toEqual(['file:upload', 'patient:identify']);
+  it('limits nurses to identifying patients, uploading and scheduling reviews', () => {
+    expect([...ROLE_PERMISSIONS.NURSE].sort()).toEqual(['file:upload', 'patient:identify', 'review:manage', 'review:read']);
     for (const p of ['patient:read', 'record:read', 'treatment-plan:read', 'file:read', 'patient:search', 'patient:lookup', 'appointment:read'] as const) expect(can('NURSE', p)).toBe(false);
+  });
+
+  it('lets Super Admin, Clinic Admin, Doctor and Nurse schedule reviews — and nobody else', () => {
+    for (const r of ['SUPER_ADMIN', 'CLINIC_ADMIN', 'DOCTOR', 'NURSE'] as const) expect(can(r, 'review:read') && can(r, 'review:manage')).toBe(true);
+    for (const r of ['RECEPTIONIST', 'FINANCE', 'PATIENT'] as const) expect(can(r, 'review:manage')).toBe(false);
+  });
+
+  it('keeps the patient portal to visits, requests, reviews and reminders', () => {
+    expect([...ROLE_PERMISSIONS.PATIENT].sort()).toEqual(['self:book', 'self:read']);
+  });
+
+  it('computes review reminders in clinic time and rejects ones after the review day', () => {
+    const tz = 'Asia/Kolkata';
+    // 1 day before a 20 Oct review at 09:00 IST = 19 Oct 03:30 UTC
+    expect(reviewReminderAt('2026-10-20', 1, '09:00', tz).toISOString()).toBe('2026-10-19T03:30:00.000Z');
+    const now = new Date('2026-10-15T00:00:00Z');
+    expect(reviewReminderProblem(new Date('2026-10-19T03:30:00Z'), '2026-10-20', now, tz)).toBeNull();
+    // 23:59 IST on the review day is fine; midnight after it is not
+    expect(reviewReminderProblem(new Date('2026-10-20T18:29:00Z'), '2026-10-20', now, tz)).toBeNull();
+    expect(reviewReminderProblem(new Date('2026-10-20T18:30:00Z'), '2026-10-20', now, tz)).toMatch(/on or before/);
+    expect(reviewReminderProblem(new Date('2026-10-14T00:00:00Z'), '2026-10-20', now, tz)).toMatch(/still ahead/);
+  });
+
+  it('validates review input', () => {
+    expect(reviewCreateSchema.safeParse({ patientId: 'p1', reviewDate: '2026-10-20', period: 'MORNING', purpose: 'Healing check' }).success).toBe(true);
+    expect(reviewCreateSchema.safeParse({ patientId: 'p1', reviewDate: '20/10/2026' }).success).toBe(false);
+    expect(reviewUpdateSchema.safeParse({}).success).toBe(false);
+    expect(reviewUpdateSchema.safeParse({ doctorId: null }).success).toBe(true);
   });
 
   it('routes each role to its own portal', () => {

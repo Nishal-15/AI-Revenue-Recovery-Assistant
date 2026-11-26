@@ -123,6 +123,27 @@ export interface DemoState {
   audit: { id: string; action: string; actor: string; role: string; entity?: string; createdAt: string; ip: string }[];
   notifications: { id: string; channel: string; template: string; status: string; createdAt: string; recipient: string; error?: string; attempts?: number }[];
   marketingDrafts: { id: string; kind: string; topic: string; createdAt: string; status: string; content: unknown }[];
+  /** follow-up reviews — seeded lazily so older saved demo states keep working */
+  reviews?: DemoReview[];
+}
+
+export interface DemoReview {
+  id: string;
+  patientId: string;
+  doctorId: string | null;
+  reviewDate: string;
+  period: 'MORNING' | 'AFTERNOON' | 'EVENING' | null;
+  purpose: string | null;
+  status: 'SCHEDULED' | 'COMPLETED' | 'CANCELLED';
+  remindAt: string | null;
+  reminderSetByRole: string | null;
+  reminderSentAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  createdAt: string;
+  createdBy: string;
+  createdByRole: string;
 }
 
 const FIRST = ['Aarav', 'Ishita', 'Kabir', 'Meher', 'Rohan', 'Tara', 'Vihaan', 'Anika', 'Dev', 'Kiara', 'Arjun', 'Zara', 'Neel', 'Saanvi', 'Reyansh', 'Myra', 'Aditya', 'Riya', 'Kunal', 'Nisha', 'Farhan', 'Leela', 'Siddharth', 'Pooja', 'Imran', 'Diya', 'Kartik', 'Sneha', 'Yash', 'Aisha', 'Varun', 'Gauri', 'Ritvik', 'Mira', 'Advait', 'Naina', 'Omar', 'Tanvi', 'Rahul', 'Esha'];

@@ -12,19 +12,21 @@ import {
   checkSlot,
   collapseByTime,
   computeInvoice,
+  doctorName,
   findSlots,
   generateBookingReference,
   idleGaps,
   localDateISO,
   localMinuteOfDay,
   minutesToHHMM,
+  reviewReminderProblem,
   ROLE_PERMISSIONS,
   type AppointmentStatus,
   type Role,
 } from '@aesthetiq/shared';
 import { ApiError } from '@/lib/api/client';
 import type { PublicUser, SessionPayload } from '@/lib/api/types';
-import { clinicCalendar, docId, doctorCalendar, generate, svcId, TZ, type DemoAppointment, type DemoState } from './data';
+import { clinicCalendar, docId, doctorCalendar, generate, svcId, TZ, type DemoAppointment, type DemoReview, type DemoState } from './data';
 
 const KEY = 'aq-demo-state';
 const SESSION_KEY = 'aq-demo-session';
@@ -493,7 +495,6 @@ route('GET', '/appointments/day', ({ query, token }) => {
 });
 route('GET', '/visit-requests', () => []);
 route('GET', '/me/visit-requests', () => []);
-route('GET', '/me/documents', () => []);
 route('GET', '/files/uploads/mine', () => []);
 route('GET', '/settings/booking', () => ({ sameDayCutoff: null }));
 route('GET', '/inbox', () => []);
@@ -829,58 +830,145 @@ route('GET', '/me/dashboard', ({ token }) => {
   const s = load();
   const id = u.patientId!;
   const p = s.patients.find((x) => x.id === id)!;
-  const open = s.invoices.filter((i) => i.patientId === id && ['ISSUED', 'PARTIALLY_PAID'].includes(i.status));
-  const signed = new Set(s.consents.filter((c) => c.patientId === id).map((c) => c.code));
+  const t = localDateISO(new Date(), TZ);
+  const next = reviews()
+    .filter((r) => r.patientId === id && r.doctorId && r.status === 'SCHEDULED' && r.reviewDate >= t)
+    .sort((a, b) => a.reviewDate.localeCompare(b.reviewDate))[0];
   return {
     patient: { patientCode: p.patientCode, firstName: p.firstName, lastName: p.lastName, createdAt: p.createdAt },
     upcoming: s.appointments.filter((a) => a.patientId === id && new Date(a.startsAt) > new Date() && ['PENDING', 'CONFIRMED'].includes(a.status)).sort((a, b) => a.startsAt.localeCompare(b.startsAt)).map(apptDTO),
-    activePlans: s.plans.filter((x) => x.patientId === id && ['PROPOSED', 'ACCEPTED', 'IN_PROGRESS'].includes(x.status)).map((x) => ({ id: x.id, title: x.title, status: x.status, estimateTotalPaise: x.estimateTotalPaise, progress: Math.round((x.items.filter((i) => i.status === 'DONE').length / x.items.length) * 100) })),
-    outstandingPaise: open.reduce((t, i) => t + i.totalPaise - i.amountPaidPaise, 0),
-    openInvoices: open.map(invDTO),
-    counts: { prescriptions: s.prescriptions.filter((r) => r.patientId === id).length, files: s.files.filter((f) => f.patientId === id).length },
-    pendingConsents: [
-      { id: 'tpl_tele', code: 'TELECONSULTATION', title: 'Consent for virtual consultation', required: false },
-      { id: 'tpl_photo', code: 'PHOTO_MARKETING', title: 'Optional: use of my photographs in clinic publications', required: false },
-    ].filter((c) => !signed.has(c.code)),
+    openRequests: 0,
+    nextReview: next ? myReviewDTO(next) : null,
   };
 });
 route('GET', '/me/appointments', ({ token }) => {
   const u = requireUser(token, 'PATIENT');
   return load().appointments.filter((a) => a.patientId === u.patientId).sort((a, b) => b.startsAt.localeCompare(a.startsAt)).map(apptDTO);
 });
-route('GET', '/me/profile', ({ token }) => patientDTO(requireUser(token, 'PATIENT').patientId!));
-route('PATCH', '/me/profile', ({ token, body }) => {
-  const u = requireUser(token, 'PATIENT');
-  Object.assign(load().patients.find((p) => p.id === u.patientId)!, body);
-  save();
-  return patientDTO(u.patientId!);
-});
-route('GET', '/me/consents', ({ token }) => {
-  const u = requireUser(token, 'PATIENT');
+// follow-up reviews (patients see only reviews with a doctor assigned)
+const REVIEW_STAFF: Role[] = ['SUPER_ADMIN', 'CLINIC_ADMIN', 'DOCTOR', 'NURSE'];
+function reviews(): DemoReview[] {
   const s = load();
-  const signed = s.consents.filter((c) => c.patientId === u.patientId);
-  const codes = new Set(signed.map((c) => c.code));
-  return {
-    signed: signed.map((c) => ({ id: c.id, signedAt: c.signedAt, withdrawnAt: null, signatureName: 'Asha Rao', template: { code: c.code, title: c.title, version: 1 } })),
-    pending: [
-      { id: 'tpl_tele', code: 'TELECONSULTATION', title: 'Consent for virtual consultation', required: false },
-      { id: 'tpl_photo', code: 'PHOTO_MARKETING', title: 'Optional: use of my photographs in clinic publications', required: false },
-    ].filter((c) => !codes.has(c.code)),
-  };
-});
-route('POST', '/me/consents', ({ token, body }) => {
-  const u = requireUser(token, 'PATIENT');
-  const map: Record<string, [string, string]> = { tpl_tele: ['TELECONSULTATION', 'Consent for virtual consultation'], tpl_photo: ['PHOTO_MARKETING', 'Optional: use of my photographs in clinic publications'] };
-  const [code, title] = map[String(body.templateId)] ?? fail(404, 'Not found');
-  load().consents.push({ id: `cons_${Date.now()}`, patientId: u.patientId!, code, title, signedAt: new Date().toISOString() });
+  if (!s.reviews) {
+    const t = localDateISO(new Date(), TZ);
+    const ananya = docId(CATALOG_DOCTORS[0]!.slug);
+    const other = s.patients.find((p) => p.id !== 'pat_001');
+    const base = { remindAt: null, reminderSetByRole: null, reminderSentAt: null, completedAt: null, cancelledAt: null, cancelReason: null, createdAt: new Date().toISOString(), createdBy: 'Ananya Mehra', createdByRole: 'DOCTOR' } as const;
+    s.reviews = [
+      { ...base, id: 'rev_001', patientId: 'pat_001', doctorId: ananya, reviewDate: addDaysISO(t, 6), period: 'MORNING', purpose: 'Post-treatment review', status: 'SCHEDULED' },
+      { ...base, id: 'rev_002', patientId: 'pat_001', doctorId: ananya, reviewDate: addDaysISO(t, -40), period: null, purpose: 'Healing check', status: 'COMPLETED', completedAt: new Date(Date.now() - 40 * 86_400_000).toISOString() },
+      ...(other ? [{ ...base, id: 'rev_003', patientId: other.id, doctorId: null, reviewDate: addDaysISO(t, 2), period: 'EVENING' as const, purpose: 'Suture removal', status: 'SCHEDULED' as const, createdBy: 'Rekha Pillai', createdByRole: 'NURSE' }] : []),
+    ];
+    save();
+  }
+  return s.reviews;
+}
+const reviewDoctor = (id: string | null) => (id ? CATALOG_DOCTORS.find((d) => docId(d.slug) === id) : undefined);
+function staffReviewDTO(r: DemoReview) {
+  const p = load().patients.find((x) => x.id === r.patientId)!;
+  const d = reviewDoctor(r.doctorId);
+  return { ...r, patient: { id: p.id, patientCode: p.patientCode, firstName: p.firstName, lastName: p.lastName }, doctor: d ? { id: r.doctorId!, name: doctorName(d) } : null };
+}
+function myReviewDTO(r: DemoReview) {
+  const d = reviewDoctor(r.doctorId);
+  return { id: r.id, reviewDate: r.reviewDate, period: r.period, purpose: r.purpose, status: r.status, doctor: d ? doctorName(d) : null, remindAt: r.remindAt, reminderSentAt: r.reminderSentAt };
+}
+function findReview(id: string, u: PublicUser) {
+  const r = reviews().find((x) => x.id === id) ?? fail(404, 'Review not found');
+  if (u.role === 'DOCTOR' && r.doctorId && r.doctorId !== u.doctorId) fail(403, 'Doctors can only manage their own patients’ reviews');
+  return r;
+}
+function setReminder(r: DemoReview, remindAt: unknown, role: string) {
+  if (r.status !== 'SCHEDULED') fail(409, 'Reminders can only be set for upcoming reviews');
+  if (remindAt) {
+    const problem = reviewReminderProblem(new Date(String(remindAt)), r.reviewDate, new Date(), TZ);
+    if (problem) fail(400, problem);
+  }
+  Object.assign(r, { remindAt: remindAt ? new Date(String(remindAt)).toISOString() : null, reminderSetByRole: remindAt ? role : null, reminderSentAt: null });
   save();
-  return { ok: true };
+}
+route('GET', '/reviews/doctors', ({ token }) => (requireUser(token, ...REVIEW_STAFF), CATALOG_DOCTORS.map((d) => ({ id: docId(d.slug), name: doctorName(d) }))));
+route('GET', '/reviews', ({ query, token }) => {
+  const u = requireUser(token, ...REVIEW_STAFF);
+  const status = query.get('status');
+  const patientId = query.get('patientId');
+  const from = query.get('from');
+  return reviews()
+    .filter((r) => (!status || r.status === status) && (!patientId || r.patientId === patientId) && (!from || r.reviewDate >= from))
+    .filter((r) => u.role !== 'DOCTOR' || patientId || !r.doctorId || r.doctorId === u.doctorId)
+    .sort((a, b) => a.reviewDate.localeCompare(b.reviewDate))
+    .map(staffReviewDTO);
 });
-route('GET', '/me/export', ({ token }) => {
+route('POST', '/reviews', ({ body, token }) => {
+  const u = requireUser(token, ...REVIEW_STAFF);
+  const doctorId = (body.doctorId as string | undefined) ?? (u.role === 'DOCTOR' ? (u.doctorId ?? null) : null);
+  if (u.role === 'DOCTOR' && doctorId && doctorId !== u.doctorId) fail(403, 'Doctors can only manage their own patients’ reviews');
+  if (String(body.reviewDate) < localDateISO(new Date(), TZ)) fail(400, 'A review date can’t be in the past.');
+  const r: DemoReview = {
+    id: `rev_${Date.now()}`,
+    patientId: String(body.patientId),
+    doctorId,
+    reviewDate: String(body.reviewDate),
+    period: (body.period as DemoReview['period']) ?? null,
+    purpose: (body.purpose as string | undefined) ?? null,
+    status: 'SCHEDULED',
+    remindAt: null,
+    reminderSetByRole: null,
+    reminderSentAt: null,
+    completedAt: null,
+    cancelledAt: null,
+    cancelReason: null,
+    createdAt: new Date().toISOString(),
+    createdBy: `${u.firstName} ${u.lastName}`,
+    createdByRole: u.role,
+  };
+  reviews().push(r);
+  save();
+  return staffReviewDTO(r);
+});
+route('PATCH', '/reviews/:id', ({ params, body, token }) => {
+  const r = findReview(params.id!, requireUser(token, ...REVIEW_STAFF));
+  if (r.status !== 'SCHEDULED') fail(409, 'Only scheduled reviews can be changed');
+  if (body.reviewDate && body.reviewDate !== r.reviewDate && r.remindAt) {
+    const shifted = new Date(new Date(r.remindAt).getTime() + (Date.parse(`${String(body.reviewDate)}T00:00:00Z`) - Date.parse(`${r.reviewDate}T00:00:00Z`)));
+    r.remindAt = reviewReminderProblem(shifted, String(body.reviewDate), new Date(), TZ) ? null : shifted.toISOString();
+    r.reminderSentAt = null;
+  }
+  Object.assign(r, body);
+  save();
+  return staffReviewDTO(r);
+});
+route('POST', '/reviews/:id/complete', ({ params, token }) => {
+  const r = findReview(params.id!, requireUser(token, ...REVIEW_STAFF));
+  Object.assign(r, { status: 'COMPLETED', completedAt: new Date().toISOString() });
+  save();
+  return staffReviewDTO(r);
+});
+route('POST', '/reviews/:id/cancel', ({ params, body, token }) => {
+  const r = findReview(params.id!, requireUser(token, ...REVIEW_STAFF));
+  Object.assign(r, { status: 'CANCELLED', cancelledAt: new Date().toISOString(), cancelReason: (body.reason as string | undefined) ?? null });
+  save();
+  return staffReviewDTO(r);
+});
+route('PUT', '/reviews/:id/reminder', ({ params, body, token }) => {
+  const u = requireUser(token, ...REVIEW_STAFF);
+  const r = findReview(params.id!, u);
+  setReminder(r, body.remindAt, u.role);
+  return staffReviewDTO(r);
+});
+route('GET', '/me/reviews', ({ token }) => {
   const u = requireUser(token, 'PATIENT');
-  return { exportedAt: new Date().toISOString(), format: 'aesthetiq-ehr-export/v1', profile: patientDTO(u.patientId!) };
+  return reviews()
+    .filter((r) => r.patientId === u.patientId && r.doctorId && r.status !== 'CANCELLED')
+    .sort((a, b) => a.reviewDate.localeCompare(b.reviewDate))
+    .map(myReviewDTO);
 });
-route('POST', '/me/erasure-request', () => ({ message: 'We’ve received your request and will respond within 30 days.' }));
+route('PUT', '/me/reviews/:id/reminder', ({ params, body, token }) => {
+  const u = requireUser(token, 'PATIENT');
+  const r = reviews().find((x) => x.id === params.id && x.patientId === u.patientId && x.doctorId) ?? fail(404, 'Review not found');
+  setReminder(r, body.remindAt, 'PATIENT');
+  return myReviewDTO(r);
+});
 route('POST', '/contact', () => ({ id: `msg_${Date.now()}`, message: 'Thank you — our concierge team will be in touch shortly.' }));
 
 // ───────────────────────── entry points ─────────────────────────

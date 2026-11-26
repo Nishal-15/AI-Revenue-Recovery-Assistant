@@ -1,4 +1,4 @@
-import { ArrowRight, ArrowUpRight, CalendarCheck, FileText, Receipt, ShieldCheck } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, BellRing, CalendarCheck, ShieldCheck, Stethoscope } from 'lucide-react';
 import Link from 'next/link';
 import { DoctorPortrait, ServiceGlyph } from '@/components/site/art';
 import { HomeHero } from '@/components/site/hero';
@@ -216,13 +216,13 @@ export default function HomePage() {
               <SectionHeading
                 eyebrow="Your patient portal"
                 title="Your care, beautifully organised."
-                intro="Every patient receives a unique Patient ID and a private, encrypted portal: appointments, treatment plans, prescriptions, X-rays, invoices and consent forms — available anytime."
+                intro="Every patient receives a unique Patient ID and a private, encrypted portal: request a visit, see when it’s confirmed, follow your review dates and choose your own reminders."
               />
               <Reveal delay={0.1} className="grid gap-4 sm:grid-cols-2">
                 {[
-                  { Icon: CalendarCheck, title: 'Book & reschedule', text: 'Real-time availability with reminders on WhatsApp, SMS and email.' },
-                  { Icon: FileText, title: 'Records & X-rays', text: 'Download prescriptions, reports and imaging securely.' },
-                  { Icon: Receipt, title: 'GST invoices & EMI', text: 'Pay online and track instalments with ease.' },
+                  { Icon: CalendarCheck, title: 'Request a visit', text: 'Choose a day and morning, afternoon or evening — we confirm the exact time.' },
+                  { Icon: BellRing, title: 'Reminders you choose', text: 'Set your own reminder for review dates; we also remind you before every visit.' },
+                  { Icon: Stethoscope, title: 'Reviews with your doctor', text: 'Follow-up dates set by your doctor, all in one place.' },
                   { Icon: ShieldCheck, title: 'Private by design', text: 'Encrypted, access-logged and always under your control.' },
                 ].map(({ Icon, title, text }) => (
                   <div key={title} className="glass-light rounded-2xl p-6">

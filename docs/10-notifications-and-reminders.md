@@ -30,7 +30,9 @@ Every attempt is a row in `notification_attempts`. A provider *accepting* a mess
 | Daily summary (configured time) | — | in-app + WhatsApp/email | — |
 | Document uploaded by a nurse | — | in-app (doctors who saw the patient in the last 180 days) | in-app |
 | Upload stored | — | — | in-app to the uploader (nurse) |
-| Document released | in-app ("a document has been shared with you") | — | — |
+| Review scheduled / moved (doctor assigned) | in-app + WhatsApp/email | in-app (when someone else scheduled it) | — |
+| Review cancelled | in-app | — | — |
+| Review reminder (time chosen by the patient) | in-app + WhatsApp/SMS/email | — | — |
 | A message failed for good | — | — | in-app |
 
 Titles and bodies never contain diagnoses or clinical notes. The app doesn't use operating-system/browser pop-ups, so nothing private appears on a lock screen.
@@ -49,6 +51,20 @@ Titles and bodies never contain diagnoses or clinical notes. The app doesn't use
   - Outgoing messages and in-app items carry dedupe keys, so a repeated run sends nothing twice.
   - Before sending, the processor re-checks that the appointment is still confirmed at the same time.
   - Failures retry with back-off (up to 5 attempts), then become `FAILED`.
+
+## Follow-up reviews and the patient's own reminder
+
+- **Who schedules:** Super Admin, Clinic Admin, Doctor and Nurse (**Reviews** in each portal, or the **Reviews** tab on a patient's record). Doctors schedule for themselves, and can pick up unassigned reviews; they cannot schedule or change another doctor's.
+- **What it is:** a clinic-local date, optionally Morning / Afternoon / Evening, and a short label the patient sees ("Post-treatment review"). No clinical notes.
+- **Visibility:** the patient sees a review **only once a doctor is assigned**. The clinic list warns "No doctor yet — hidden from the patient".
+- **Reminder:** the patient chooses 1 week / 2 days / 1 day before / on the day, or a date of their own, at a time they pick (default 9 am). Staff may set it on the patient's behalf. It must be in the future and no later than the end of the review day.
+- **Moving a review** keeps the reminder the same distance before it (a 1-day-before reminder stays 1 day before); if that time has passed, the reminder is cleared.
+- **Delivery:** checked every minute with the other reminders. Each reminder is claimed once (`reminderSentAt`) before anything is sent, so repeated runs or two workers can't duplicate it. In-app first, then the patient's channels; nothing is sent for a review that has been completed or cancelled, or whose day has passed.
+- **Never deleted:** reviews are completed or cancelled (the patient is told politely about a cancellation); every change is in the audit log.
+
+## Patient portal scope
+
+The patient portal holds only: Overview, Request a visit, Appointments (with confirmed status), Reviews and Reminders (in-app notifications). Clinical files, consent forms, profile editing and record exports are handled by the clinic; those API routes no longer exist, and the API refuses clinical-file access to patients even if called directly.
 
 ## Doctor's daily summary
 

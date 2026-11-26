@@ -108,7 +108,7 @@ export const galleryCases = [
 export const homeFaqs = [
   { q: 'How do I book an appointment?', a: 'Book online in under a minute — choose a treatment, a doctor and a time. Our concierge team confirms your request and you receive WhatsApp, SMS and email confirmations.' },
   { q: 'Do you offer payment plans?', a: 'Yes. We accept UPI, cards, net banking and cash, and offer EMI plans on eligible treatment plans, subject to approval.' },
-  { q: 'Is my medical information secure?', a: 'Your records are encrypted in transit and at rest, accessed only by authorised clinicians, and every access is logged. You can download your records anytime from the patient portal.' },
+  { q: 'Is my medical information secure?', a: 'Your records are encrypted in transit and at rest, accessed only by authorised clinicians, and every access is logged. Clinical records stay with the clinic — ask us any time for a copy.' },
   { q: 'Can I consult online first?', a: 'Yes — virtual consultations are available for second opinions, smile-design previews and follow-ups.' },
   { q: 'What if I have a dental emergency?', a: 'Call or WhatsApp us. We reserve chair time every day for emergencies.' },
 ];

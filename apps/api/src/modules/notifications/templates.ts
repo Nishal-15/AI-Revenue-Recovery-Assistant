@@ -26,6 +26,8 @@ export const TEMPLATE_KEYS = [
   'appointment_reminder',
   'doctor_reminder',
   'doctor_daily_schedule',
+  'review_scheduled',
+  'review_reminder',
   'payment_receipt',
   'invoice_issued',
   'prescription_issued',
@@ -56,6 +58,8 @@ export const CHANNEL_MATRIX: Record<TemplateKey, NotificationChannel[]> = {
   appointment_reminder: ['WHATSAPP', 'SMS', 'EMAIL'],
   doctor_reminder: ['WHATSAPP', 'EMAIL'],
   doctor_daily_schedule: ['WHATSAPP', 'EMAIL'],
+  review_scheduled: ['WHATSAPP', 'EMAIL'],
+  review_reminder: ['WHATSAPP', 'SMS', 'EMAIL'],
   payment_receipt: ['WHATSAPP', 'EMAIL'],
   invoice_issued: ['EMAIL'],
   prescription_issued: ['EMAIL'],
@@ -226,6 +230,25 @@ export const TEMPLATES: Record<TemplateKey, TemplateDef> = {
       text: (d) => `${d.doctor},\n\nYour appointments for ${d.date}:\n\n${d.lines}\n\nOpen your schedule: ${d.link}`,
     },
   },
+  /* A follow-up review date set by the clinic. d.when: "tomorrow", "on Mon, 20 Oct" (+ part of day). */
+  review_scheduled: {
+    whatsapp: { name: 'review_scheduled_v1', language: 'en', params: (d) => [d.firstName, d.purpose, d.when, d.doctor] },
+    email: {
+      subject: (d) => `Your review is scheduled ${d.when}`,
+      text: (d) =>
+        `Hello ${d.firstName},\n\nYour ${d.purpose.toLowerCase()} with ${d.doctor} is scheduled ${d.when}.\n\nYou can set a reminder for it in your patient portal: ${d.link}\n\nPlease contact the clinic${d.phone ? ` on ${d.phone}` : ''} if you need to change it.\n\nThank you.`,
+    },
+  },
+  /* The reminder time the patient chose for their review. */
+  review_reminder: {
+    whatsapp: { name: 'review_reminder_v1', language: 'en', params: (d) => [d.firstName, d.when, d.purpose, d.doctor] },
+    sms: { text: (d) => `aesthetiq: Hello ${d.firstName}, a reminder that your review with ${d.doctor} is ${d.when}. Please contact the clinic${d.phone ? ` on ${d.phone}` : ''} if you need to change it.` },
+    email: {
+      subject: (d) => `Reminder: your review ${d.when}`,
+      text: (d) =>
+        `Hello ${d.firstName},\n\nThis is the reminder you asked for: your ${d.purpose.toLowerCase()} with ${d.doctor} is ${d.when}.\n\nPlease contact the clinic${d.phone ? ` on ${d.phone}` : ''} if you need to change it: ${d.link}\n\nThank you.`,
+    },
+  },
   payment_receipt: {
     whatsapp: { name: 'payment_receipt_v1', language: 'en', params: (d) => [d.firstName, d.amount, d.invoice, d.link] },
     email: {
@@ -242,13 +265,13 @@ export const TEMPLATES: Record<TemplateKey, TemplateDef> = {
   prescription_issued: {
     email: {
       subject: () => 'Your prescription is ready',
-      text: (d) => `Dear ${d.firstName},\n\n${d.doctor} has issued a prescription for you. For your privacy it is available only in your secure patient portal: ${d.link}`,
+      text: (d) => `Dear ${d.firstName},\n\n${d.doctor} has issued a prescription for you. For your privacy it isn't sent by email — please collect it at the clinic or ask us for a copy.`,
     },
   },
   report_shared: {
     email: {
       subject: () => 'A new report is available',
-      text: (d) => `Dear ${d.firstName},\n\nA new ${d.kind} has been added to your records. View it securely in your patient portal: ${d.link}`,
+      text: (d) => `Dear ${d.firstName},\n\nA new ${d.kind} has been added to your records at the clinic. For your privacy it isn't sent by email — please ask us if you'd like a copy.`,
     },
   },
   login_code: {

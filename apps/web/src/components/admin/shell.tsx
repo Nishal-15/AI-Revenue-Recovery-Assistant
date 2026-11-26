@@ -1,7 +1,7 @@
 'use client';
 
 import { can, ROLE_LABELS, type Permission } from '@aesthetiq/shared';
-import { Bell, CalendarClock, CalendarDays, ClipboardList, Inbox, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Receipt, ScrollText, Search, Settings2, Sofa, Upload, UserCog, Users, X } from 'lucide-react';
+import { Bell, CalendarCheck, CalendarClock, CalendarDays, ClipboardList, Inbox, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Receipt, ScrollText, Search, Settings2, Sofa, Upload, UserCog, Users, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -21,6 +21,7 @@ const ADMIN_NAV: NavItem[] = [
   { href: '/admin', label: 'Dashboard', Icon: LayoutDashboard },
   { href: '/admin/appointments', label: 'Appointments', Icon: CalendarClock, perm: 'appointment:read' },
   { href: '/admin/requests', label: 'Visit requests', Icon: Inbox, perm: 'appointment:read' },
+  { href: '/admin/reviews', label: 'Reviews', Icon: CalendarCheck, perm: 'review:read' },
   { href: '/admin/schedule', label: 'Schedule & AI', Icon: CalendarDays, perm: 'appointment:read' },
   { href: '/admin/waiting-room', label: 'Waiting room', Icon: Sofa, perm: 'waiting-room:manage' },
   { href: '/admin/patients', label: 'Patients', Icon: Users, perm: 'patient:search' },
@@ -40,6 +41,7 @@ const DOCTOR_NAV: NavItem[] = [
   { href: '/doctor', label: "Today's patients", Icon: LayoutDashboard },
   { href: '/doctor/requests', label: 'Visit requests', Icon: Inbox },
   { href: '/doctor/appointments', label: 'Appointments', Icon: CalendarClock },
+  { href: '/doctor/reviews', label: 'Reviews', Icon: CalendarCheck },
   { href: '/doctor/patients', label: 'Patients', Icon: Users },
   { href: '/doctor/notifications', label: 'Notifications', Icon: Bell },
 ];
@@ -47,6 +49,7 @@ const DOCTOR_NAV: NavItem[] = [
 /** Nurse portal: identify the patient and upload documents — nothing else. */
 const NURSE_NAV: NavItem[] = [
   { href: '/nurse', label: 'Upload documents', Icon: Upload },
+  { href: '/nurse/reviews', label: 'Reviews', Icon: CalendarCheck },
   { href: '/nurse/notifications', label: 'Notifications', Icon: Bell },
 ];
 
@@ -197,5 +200,6 @@ const STATUS_TONE: Record<string, 'neutral' | 'gold' | 'success' | 'warning' | '
   PROPOSED: 'warning',
   ACCEPTED: 'info',
   DECLINED: 'danger',
+  SCHEDULED: 'info',
 };
 export const statusTone = (s: string) => STATUS_TONE[s] ?? 'neutral';

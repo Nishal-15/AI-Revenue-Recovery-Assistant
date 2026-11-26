@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarDays, CalendarPlus, FileSignature, FolderLock, Home, LogOut, UserRound } from 'lucide-react';
+import { Bell, CalendarCheck, CalendarDays, CalendarPlus, Home, LogOut } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -18,9 +18,8 @@ const NAV = [
   { href: '/portal', label: 'Overview', Icon: Home },
   { href: '/portal/book', label: 'Request a visit', Icon: CalendarPlus },
   { href: '/portal/appointments', label: 'Appointments', Icon: CalendarDays },
-  { href: '/portal/documents', label: 'My documents', Icon: FolderLock },
-  { href: '/portal/consents', label: 'Consent forms', Icon: FileSignature },
-  { href: '/portal/profile', label: 'Profile & privacy', Icon: UserRound },
+  { href: '/portal/reviews', label: 'Reviews', Icon: CalendarCheck },
+  { href: '/portal/notifications', label: 'Reminders', Icon: Bell },
 ];
 
 export function PortalShell({ children }: { children: ReactNode }) {

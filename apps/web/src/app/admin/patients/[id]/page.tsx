@@ -8,6 +8,7 @@ import { use, useState } from 'react';
 import { RiskPill } from '@/components/admin/appointment-actions';
 import { FileUploader } from '@/components/admin/file-uploader';
 import { PatientFiles } from '@/components/admin/patient-files';
+import { ReviewsBoard } from '@/components/admin/reviews-board';
 import { PatientEditDialog } from '@/components/admin/patient-edit-dialog';
 import { Odontogram } from '@/components/admin/odontogram';
 import { PageTitle, statusTone } from '@/components/admin/shell';
@@ -144,6 +145,7 @@ export default function PatientRecordPage({ params }: { params: Promise<{ id: st
             <TabsTrigger value="chart">Dental chart</TabsTrigger>
             <TabsTrigger value="plans">Treatment plans</TabsTrigger>
             <TabsTrigger value="rx">Prescriptions</TabsTrigger>
+            {can(role, 'review:read') && <TabsTrigger value="reviews">Reviews</TabsTrigger>}
             {(can(role, 'file:read') || can(role, 'file:upload')) && <TabsTrigger value="files">X-rays & files</TabsTrigger>}
             {can(role, 'billing:read') && <TabsTrigger value="billing">Billing</TabsTrigger>}
           </TabsList>
@@ -266,6 +268,12 @@ export default function PatientRecordPage({ params }: { params: Promise<{ id: st
               </Card>
             ))}
           </TabsContent>
+
+          {can(role, 'review:read') && (
+            <TabsContent value="reviews">
+              <ReviewsBoard patient={pt} />
+            </TabsContent>
+          )}
 
           <TabsContent value="files" className="space-y-6">
             {can(role, 'file:read') && (

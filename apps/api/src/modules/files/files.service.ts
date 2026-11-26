@@ -131,18 +131,12 @@ export class FilesService {
   }
 
   /**
-   * Decrypted content. Staff (Super Admin / Doctor, enforced by the controller) may open any
-   * non-deleted document; a patient only their OWN, RELEASED, non-archived documents — the
-   * ownership check uses the patient id from the session, never one supplied by the client.
+   * Decrypted content for staff holding file:read (Super Admin / Doctor, enforced by the
+   * controller). Patients never see clinical files — this refuses them even if a route forgot to.
    */
-  async content(fileId: string, actor?: AuthUser) {
-    const file = await this.prisma.medicalFile.findFirst({
-      where: {
-        id: fileId,
-        deletedAt: null,
-        ...(actor?.role === 'PATIENT' ? { patientId: actor.patientId ?? '__none__', visibleToPatient: true, archivedAt: null } : {}),
-      },
-    });
+  async content(fileId: string, actor: AuthUser) {
+    if (actor.role === 'PATIENT') throw new NotFoundException('File not found');
+    const file = await this.prisma.medicalFile.findFirst({ where: { id: fileId, deletedAt: null } });
     if (!file) throw new NotFoundException('File not found');
     if (file.scanStatus !== 'CLEAN') throw new ConflictException('This file is still being checked. Try again in a moment.');
     return { file, body: await this.storage.read(file.s3Key) };
@@ -163,17 +157,6 @@ export class FilesService {
     return rows.map((r) => ({ ...r, storageId: r.id, kindLabel: FILE_KIND_LABELS[r.kind] }));
   }
 
-  /** The signed-in patient's released documents (patient id taken from the session). */
-  mine(actor: AuthUser) {
-    return this.prisma.medicalFile
-      .findMany({
-        where: { patientId: actor.patientId ?? '__none__', visibleToPatient: true, archivedAt: null, deletedAt: null, scanStatus: 'CLEAN' },
-        orderBy: { createdAt: 'desc' },
-        select: { id: true, kind: true, fileName: true, mimeType: true, sizeBytes: true, description: true, createdAt: true, releasedAt: true },
-      })
-      .then((rows) => rows.map((r) => ({ ...r, kindLabel: FILE_KIND_LABELS[r.kind] })));
-  }
-
   /** Metadata of the files THIS user uploaded for a patient (nurse upload verification — no contents). */
   myUploads(patientId: string, actor: AuthUser) {
     return this.prisma.medicalFile.findMany({
@@ -182,21 +165,6 @@ export class FilesService {
       take: 50,
       select: RECEIPT,
     });
-  }
-
-  /** Release to / withdraw from the patient's portal. */
-  async setRelease(fileId: string, release: boolean, actor: AuthUser) {
-    const f = await this.prisma.medicalFile.findFirst({ where: { id: fileId, deletedAt: null } });
-    if (!f) throw new NotFoundException('Document not found');
-    if (f.archivedAt) throw new ConflictException('Archived documents cannot be released');
-    if (f.scanStatus !== 'CLEAN') throw new ConflictException('Only documents that passed the security check can be released');
-    const updated = await this.prisma.medicalFile.update({
-      where: { id: f.id },
-      data: release ? { visibleToPatient: true, releasedAt: new Date(), releasedById: actor.id } : { visibleToPatient: false, releasedAt: null, releasedById: null },
-      select: { id: true, visibleToPatient: true, releasedAt: true },
-    });
-    if (release && !f.visibleToPatient) this.events.emit('document.released', { fileId: f.id, patientId: f.patientId, kind: f.kind });
-    return updated;
   }
 
   /** Archive (retention) instead of deleting: hidden from lists and from the patient; contents kept. */
@@ -227,8 +195,6 @@ export class FilesService {
         scanStatus: 'CLEAN',
         scannedAt: new Date(),
         scanDetail: 'server-generated',
-        visibleToPatient: true,
-        releasedAt: new Date(),
       },
     });
   }

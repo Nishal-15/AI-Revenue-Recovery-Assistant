@@ -196,13 +196,4 @@ export class NotificationsListener {
     });
   }
 
-  /** A document was released to the patient's portal. */
-  @OnEvent('document.released', { async: true })
-  onDocumentReleased(p: { fileId: string; patientId: string; kind: string }) {
-    return this.safe('document.released', async () => {
-      const patient = await this.prisma.patient.findUnique({ where: { id: p.patientId }, select: { userId: true } });
-      await this.inbox.notifyUser(patient?.userId, { type: 'document.released', title: 'A document has been shared with you', body: 'Open “My documents” to view or download it.', link: '/portal/documents', dedupeKey: `released:${p.fileId}` });
-    });
-  }
-
 }

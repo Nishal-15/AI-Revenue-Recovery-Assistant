@@ -178,7 +178,7 @@ describe('notification templates', () => {
 
   it('keeps clinical detail out of prescription emails', () => {
     const text = TEMPLATES.prescription_issued.email!.text({ firstName: 'Asha', doctor: 'Dr. Iyer', link: 'https://x/portal' });
-    expect(text).toMatch(/secure patient portal/);
+    expect(text).toMatch(/isn't sent by email/);
     expect(text).not.toMatch(/mg|tablet|dose/i);
   });
 });

@@ -8,7 +8,7 @@ import { env } from './config/env';
 import { bullConnection } from './config/redis-connection';
 import { JobsService } from './jobs/jobs.service';
 import { InboxService } from './modules/notifications/inbox';
-import { DoctorDigestService, NotificationJobs, ReminderService } from './modules/notifications/reminders';
+import { DoctorDigestService, NotificationJobs, ReminderService, ReviewReminderService } from './modules/notifications/reminders';
 import { SettingsService } from './modules/settings/settings.module';
 import { AuditService } from './modules/audit/audit.service';
 import { NOTIFICATIONS_QUEUE } from './modules/notifications/notifications.constants';
@@ -45,7 +45,8 @@ import { RedisModule } from './redis/redis.module';
     InboxService,
     ReminderService,
     DoctorDigestService,
-    // Durable reminders (16 h) and the doctor's daily summary, every minute.
+    ReviewReminderService,
+    // Durable reminders (16 h), patients' review reminders and the doctor's daily summary, every minute.
     NotificationJobs,
   ],
 })

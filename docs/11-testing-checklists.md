@@ -19,7 +19,8 @@ It needs `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` and `E2E_OTP_LOG`; see `apps/ap
 
 - [ ] Dashboard counts; **Doctor schedules** shows any doctor's day.
 - [ ] **Patients → Phone lookup** finds a patient typed as `98200 12345`, `+91 98200 12345` or `098200-12345`. Family members sharing a number appear separately.
-- [ ] Patient record → **X-rays & files**: upload, view, download, **Release** to the patient, **Withdraw**, and **Archive** with a reason. Archived items appear only with "Show archived".
+- [ ] Patient record → **X-rays & files**: upload, view, download and **Archive** with a reason. Archived items appear only with "Show archived". There is no release to the patient.
+- [ ] **Reviews**: schedule one (quick dates, part of day, label, optional reminder), edit it, mark it done, cancel one. Counts for Today / Next 7 days / Overdue / No doctor assigned update.
 - [ ] **Visit requests**: confirm a time, offer alternatives, decline.
 - [ ] **Communications**: statuses show honestly. Without providers, messages are "Skipped".
 - [ ] **Clinic settings**: change the reminder hours or the summary time and save; the change appears in the **Audit log**.
@@ -31,11 +32,13 @@ It needs `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` and `E2E_OTP_LOG`; see `apps/ap
 - [ ] Requests show only **Morning / Afternoon / Evening**, never an invented time. Only confirmed visits show a confirmed time.
 - [ ] Phone search, then **Open profile** gives history, notes, chart, plans, prescriptions, files and billing on one page.
 - [ ] Confirm, reschedule and cancel work in your own diary; booking into another doctor's diary is refused.
-- [ ] The bell shows new requests, confirmations, reminders, nurse uploads and the daily summary.
+- [ ] The bell shows new requests, confirmations, reminders, nurse uploads, reviews assigned to you and the daily summary.
+- [ ] **Reviews**: your reviews plus unassigned ones; you can't change another doctor's review.
 
 ## Nurse
 
-- [ ] The only pages are **Upload documents** and **Notifications**.
+- [ ] The only pages are **Upload documents**, **Reviews** and **Notifications**.
+- [ ] **Reviews**: schedule a review and assign a doctor. Patient details show name, Patient ID and birth year only.
 - [ ] Search shows only name, Patient ID, birth year and the last 4 phone digits. Uploading needs the "I have checked this is…" tick.
 - [ ] Upload several files across categories. A tick appears only after the server has stored them. A double click doesn't create two records.
 - [ ] "Your uploads for this patient" lists metadata only. There's no View or Download anywhere, and opening `/admin/...` or `/doctor/...` redirects back.
@@ -44,8 +47,9 @@ It needs `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` and `E2E_OTP_LOG`; see `apps/ap
 
 - [ ] **Request a visit**: past days can't be chosen; full days and parts of the day are disabled; there's no exact-time picker.
 - [ ] **Appointments**: request statuses; choose an offered alternative; "None of these suit me".
-- [ ] **My documents**: only documents a doctor or admin **released**; view and download work.
-- [ ] Notifications: received, confirmed (with the exact time), reminder, document shared.
+- [ ] The menu is only **Overview, Request a visit, Appointments, Reviews, Reminders**. Opening `/portal/documents`, `/portal/consents` or `/portal/profile` returns to the overview.
+- [ ] **Reviews**: a review appears only after a doctor is assigned. Set a reminder (presets that have already passed are disabled), change it, remove it.
+- [ ] **Reminders**: received, confirmed (with the exact time), appointment reminder, review scheduled / moved / cancelled, review reminder.
 - [ ] Editing another patient's ID in any URL or API call returns "not found" or "forbidden", never their data.
 
 ## Reminders and notification delivery
@@ -58,3 +62,4 @@ It needs `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` and `E2E_OTP_LOG`; see `apps/ap
 - [ ] Set the daily summary to a time just passed: each doctor gets exactly one summary.
 - [ ] With WhatsApp configured: statuses move `SENDING → SENT → DELIVERED → READ` via the webhook. A wrong number ends in `FAILED` and the Super Admin is alerted.
 - [ ] Stop the worker before a reminder is due, then start it again: the reminder still goes out (once).
+- [ ] Review reminder: set one for a few minutes ahead; exactly one "Reminder: your review is …" arrives, and "Reminder sent" shows on both sides.

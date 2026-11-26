@@ -20,6 +20,14 @@ export function whenPhrase(startsAt: Date, now = new Date()): string {
   return `${word} at ${timeLabel(startsAt)}`;
 }
 
+/** "today" / "tomorrow" / "on Mon, 20 Oct" for a clinic-local calendar date (YYYY-MM-DD). */
+export function reviewDayPhrase(dateISO: string, now = new Date()): string {
+  const today = localDateISO(now, tz());
+  if (dateISO === today) return 'today';
+  if (dateISO === addDaysISO(today, 1)) return 'tomorrow';
+  return `on ${new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(`${dateISO}T00:00:00Z`))}`;
+}
+
 const MAX_ATTEMPTS = 5;
 
 /**
@@ -209,6 +217,62 @@ export class DoctorDigestService {
   }
 }
 
+/**
+ * Review reminders chosen by the patient (or set by staff for them). A row is claimed by setting
+ * reminderSentAt only while it is still null for that exact remindAt — so two workers, a repeated
+ * run or a reminder changed mid-flight can never produce a duplicate. In-app first, then the
+ * patient's channels (each with the same dedupe key).
+ */
+@Injectable()
+export class ReviewReminderService {
+  private readonly logger = new Logger(ReviewReminderService.name);
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+    private readonly inbox: InboxService,
+  ) {}
+
+  async processDue(limit = 50, now = new Date()) {
+    const due = await this.prisma.patientReview.findMany({
+      where: { status: 'SCHEDULED', reminderSentAt: null, remindAt: { lte: now }, doctorId: { not: null } },
+      include: { patient: true, doctor: { select: { displayName: true, title: true } } },
+      orderBy: { remindAt: 'asc' },
+      take: limit,
+    });
+    let sent = 0;
+    for (const r of due) {
+      const claim = await this.prisma.patientReview.updateMany({ where: { id: r.id, reminderSentAt: null, remindAt: r.remindAt, status: 'SCHEDULED' }, data: { reminderSentAt: now } });
+      if (!claim.count || !r.doctor || !r.remindAt) continue;
+      const date = r.reviewDate.toISOString().slice(0, 10);
+      if (date < localDateISO(now, tz())) continue; // the review day has passed — nothing useful to say
+      const day = reviewDayPhrase(date, now);
+      const purpose = r.purpose ?? 'Follow-up review';
+      const key = `review-reminder:${r.id}:${r.remindAt.getTime()}`;
+      try {
+        await this.inbox.notifyUser(r.patient.userId, {
+          type: 'review.reminder',
+          title: `Reminder: your review is ${day}`,
+          body: `${purpose} with ${doctorName(r.doctor)}. Please contact the clinic if you need to change it.`,
+          link: '/portal/reviews',
+          dedupeKey: key,
+        });
+        await this.notifications.dispatch({
+          template: 'review_reminder',
+          data: { firstName: r.patient.firstName, when: day, purpose, doctor: doctorName(r.doctor), phone: env().CLINIC_PHONE, link: `${env().APP_URL}/portal/reviews` },
+          recipients: { email: r.patient.email, phone: r.patient.phone },
+          optIns: { whatsapp: r.patient.whatsappOptIn, sms: r.patient.smsOptIn, email: r.patient.emailOptIn },
+          patientId: r.patientId,
+          dedupeKey: key,
+        });
+        sent++;
+      } catch (err) {
+        this.logger.warn(`Review reminder ${r.id} failed: ${String(err)}`);
+      }
+    }
+    return { due: due.length, sent };
+  }
+}
+
 /** Schedules the jobs above. Registered where cron runs: the worker (with Redis) or the API (without). */
 @Injectable()
 export class NotificationJobs {
@@ -217,6 +281,7 @@ export class NotificationJobs {
   constructor(
     private readonly reminders: ReminderService,
     private readonly digests: DoctorDigestService,
+    private readonly reviewReminders: ReviewReminderService,
   ) {}
 
   @Cron(CronExpression.EVERY_MINUTE)
@@ -225,6 +290,7 @@ export class NotificationJobs {
     this.running = true;
     try {
       await this.reminders.processDue();
+      await this.reviewReminders.processDue();
       await this.digests.run();
     } catch (err) {
       this.logger.error(`Notification jobs failed: ${String(err)}`);

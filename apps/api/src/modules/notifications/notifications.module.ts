@@ -13,7 +13,7 @@ import { NotificationsService } from './notifications.service';
 import { NotificationOpsController } from './ops';
 import { ChannelRouter, EmailProvider, SmsProvider, WhatsAppProvider } from './providers';
 import { InboxController, InboxService } from './inbox';
-import { DoctorDigestService, ReminderService } from './reminders';
+import { DoctorDigestService, ReminderService, ReviewReminderService } from './reminders';
 
 /**
  * API-process side: producers, event listener, webhooks, SSE.
@@ -36,7 +36,8 @@ import { DoctorDigestService, ReminderService } from './reminders';
     InboxService,
     ReminderService,
     DoctorDigestService,
+    ReviewReminderService,
   ],
-  exports: [NotificationsService, EmailProvider, SmsProvider, InboxService, ReminderService, DoctorDigestService],
+  exports: [NotificationsService, EmailProvider, SmsProvider, InboxService, ReminderService, DoctorDigestService, ReviewReminderService],
 })
 export class NotificationsModule {}

@@ -12,7 +12,7 @@ const VALUES = [
   { title: 'Honest advice', text: 'We recommend the least invasive option that meets your goals — and tell you when treatment isn’t needed.' },
   { title: 'Transparent fees', text: 'Written plans with phases and fees before treatment begins. No surprises, no pressure.' },
   { title: 'Safety without compromise', text: 'Class B sterilisation with instrument traceability, single-use items wherever possible, and strict infection-control audits.' },
-  { title: 'Privacy as a principle', text: 'Encrypted records, access logging and a patient portal that puts your information in your hands.' },
+  { title: 'Privacy as a principle', text: 'Encrypted records, access logging and a patient portal that shows only what you need: your visits, reviews and reminders.' },
 ];
 
 const NUMBERS = [

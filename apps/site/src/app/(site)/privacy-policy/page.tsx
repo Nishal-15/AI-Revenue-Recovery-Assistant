@@ -60,9 +60,9 @@ export default function PrivacyPage() {
           h: 'Your rights',
           body: (
             <ul>
-              <li>Access and download your records from the patient portal at any time.</li>
+              <li>Request a copy of your records from the clinic at any time.</li>
               <li>Correct inaccurate information.</li>
-              <li>Withdraw consent for optional processing (e.g. marketing, photo use) from the portal.</li>
+              <li>Withdraw consent for optional processing (e.g. marketing, photo use) by contacting the clinic.</li>
               <li>Request erasure — subject to records we must retain by law (see our <Link href="/data-retention">data-retention policy</Link>).</li>
               <li>Nominate a person to exercise your rights in the event of death or incapacity.</li>
               <li>Raise a grievance with our Grievance Officer, and escalate to the Data Protection Board of India.</li>

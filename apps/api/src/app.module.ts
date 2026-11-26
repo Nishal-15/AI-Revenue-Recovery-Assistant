@@ -27,6 +27,7 @@ import { HealthModule } from './modules/health/health.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PatientsModule } from './modules/patients/patients.module';
 import { PortalModule } from './modules/portal/portal.module';
+import { ReviewsModule } from './modules/reviews/reviews.module';
 import { VisitRequestsModule } from './modules/visit-requests/visit-requests.module';
 import { SchedulingModule } from './modules/scheduling/scheduling.module';
 import { TreatmentModule } from './modules/treatment/treatment.module';
@@ -69,6 +70,7 @@ import { REDIS, RedisModule } from './redis/redis.module';
     AiModule,
     PortalModule,
     VisitRequestsModule,
+    ReviewsModule,
     SettingsModule,
     CmsModule,
     HealthModule,

@@ -21,7 +21,6 @@ const uploadFields = z.object({
 });
 const contentQuery = z.object({ download: z.enum(['1', 'true']).optional() });
 const staffListQuery = z.object({ patientId: z.string(), kind: z.enum(FILE_KINDS).optional(), includeArchived: z.enum(['true', 'false']).optional() });
-const releaseBody = z.object({ release: z.boolean() });
 const archiveBody = z.object({ reason: z.string().trim().min(3).max(300) });
 const mineQuery = z.object({ patientId: z.string().min(1).max(40) });
 
@@ -89,15 +88,6 @@ export class FilesController {
     sendDocument(res, file, body, !!q.download);
   }
 
-  /** Release to (or withdraw from) the patient's portal — explicit, audited. */
-  @Post(':id/release')
-  @ApiBearerAuth()
-  @RequirePermissions('document:release')
-  @Audit({ action: 'file.release', entityType: 'MedicalFile', idParam: 'id' })
-  release(@Param('id') id: string, @Body(new ZodPipe(releaseBody)) body: z.infer<typeof releaseBody>, @CurrentUser() user: AuthUser) {
-    return this.files.setRelease(id, body.release, user);
-  }
-
   /** Clinical records are archived (retention), never hard-deleted. */
   @Post(':id/archive')
   @ApiBearerAuth()
@@ -108,35 +98,9 @@ export class FilesController {
   }
 }
 
-/** The signed-in patient's own released documents. The patient id always comes from the session. */
-@ApiTags('files')
-@ApiBearerAuth()
-@Controller('me/documents')
-export class MyDocumentsController {
-  constructor(
-    private readonly files: FilesService,
-    private readonly audit: AuditService,
-  ) {}
-
-  @Get()
-  @RequirePermissions('self:read')
-  @Audit({ action: 'portal.documents.list', entityType: 'MedicalFile' })
-  list(@CurrentUser() user: AuthUser) {
-    return this.files.mine(user);
-  }
-
-  @Get(':id/content')
-  @RequirePermissions('self:read')
-  async content(@Param('id') id: string, @Query(new ZodPipe(contentQuery)) q: z.infer<typeof contentQuery>, @CurrentUser() user: AuthUser, @Res() res: Response) {
-    const { file, body } = await this.files.content(id, user);
-    await this.audit.record({ actorId: user.id, actorRole: user.role, action: q.download ? 'portal.document.download' : 'portal.document.view', entityType: 'MedicalFile', entityId: file.id, patientId: file.patientId });
-    sendDocument(res, file, body, !!q.download);
-  }
-}
-
 @Global()
 @Module({
-  controllers: [FilesController, MyDocumentsController],
+  controllers: [FilesController],
   providers: [FilesService, StorageService],
   exports: [FilesService, StorageService],
 })

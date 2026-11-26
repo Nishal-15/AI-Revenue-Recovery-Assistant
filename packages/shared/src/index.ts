@@ -9,3 +9,4 @@ export * from './scheduling/slot-engine';
 export * from './scheduling/no-show';
 export * from './catalog';
 export * from './visits';
+export * from './reviews';

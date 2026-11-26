@@ -2,7 +2,7 @@
 
 import { can, FILE_KIND_LABELS, UPLOADABLE_FILE_KINDS } from '@aesthetiq/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { Archive, Download, Eye, EyeOff, FileText, Send } from 'lucide-react';
+import { Archive, Download, Eye, FileText } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge, EmptyState, Skeleton, Textarea } from '@/components/ui/primitives';
@@ -18,18 +18,18 @@ const typeLabel = (mime: string) => ({ 'application/pdf': 'PDF', 'image/jpeg': '
 
 /**
  * A patient's document collection — Super Admin and Doctor only (enforced by the API).
- * View, download, release to the patient portal, archive (never hard delete).
+ * View, download and archive (never hard delete). Clinical files stay inside the clinic —
+ * patients never see them.
  */
 export function PatientFiles({ patientId }: { patientId: string }) {
   const role = useAuth((s) => s.user!.role);
-  const qc = useQueryClient();
   const [kind, setKind] = useState<string>('');
   const [showArchived, setShowArchived] = useState(false);
   const q = useApiQuery<PatientFileDTO[]>(['patient-files', patientId, kind, showArchived], `/files?patientId=${patientId}${kind ? `&kind=${kind}` : ''}${showArchived ? '&includeArchived=true' : ''}`);
   const [open, setOpen] = useState<PatientFileDTO>();
   const [archiving, setArchiving] = useState<PatientFileDTO>();
   const [error, setError] = useState<string>();
-  const canRelease = can(role, 'document:release');
+  const canArchive = can(role, 'document:release');
 
   async function download(f: PatientFileDTO) {
     setError(undefined);
@@ -40,16 +40,6 @@ export function PatientFiles({ patientId }: { patientId: string }) {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Download failed');
-    }
-  }
-  async function release(f: PatientFileDTO, value: boolean) {
-    if (value && !confirm(`Release “${f.fileName}” to the patient's portal? The patient will be able to view and download it.`)) return;
-    setError(undefined);
-    try {
-      await api.post(`/files/${f.id}/release`, { release: value });
-      await qc.invalidateQueries({ queryKey: ['patient-files'] });
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not update');
     }
   }
 
@@ -87,7 +77,7 @@ export function PatientFiles({ patientId }: { patientId: string }) {
               {f.description && <p className="text-xs text-ink-500">{f.description}</p>}
               {f.archivedAt && <p className="text-xs text-ink-500">Archived {fmtDateTime(f.archivedAt)}{f.archiveReason ? ` — ${f.archiveReason}` : ''}</p>}
             </div>
-            {f.archivedAt ? <Badge tone="neutral">Archived</Badge> : f.visibleToPatient ? <Badge tone="success">Released to patient</Badge> : <Badge tone="neutral">Clinic only</Badge>}
+            {f.archivedAt && <Badge tone="neutral">Archived</Badge>}
             {viewable(f.mimeType) && (
               <Button size="sm" variant="outline" onClick={() => setOpen(f)}>
                 <Eye /> View
@@ -96,21 +86,10 @@ export function PatientFiles({ patientId }: { patientId: string }) {
             <Button size="sm" variant="ghost" onClick={() => void download(f)} aria-label={`Download ${f.fileName}`}>
               <Download />
             </Button>
-            {canRelease && !f.archivedAt && (
-              <>
-                {f.visibleToPatient ? (
-                  <Button size="sm" variant="ghost" onClick={() => void release(f, false)} title="Withdraw from the patient portal">
-                    <EyeOff /> Withdraw
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="ghost" onClick={() => void release(f, true)} title="Release to the patient portal">
-                    <Send /> Release
-                  </Button>
-                )}
-                <Button size="sm" variant="ghost" onClick={() => setArchiving(f)} aria-label={`Archive ${f.fileName}`}>
-                  <Archive />
-                </Button>
-              </>
+            {canArchive && !f.archivedAt && (
+              <Button size="sm" variant="ghost" onClick={() => setArchiving(f)} aria-label={`Archive ${f.fileName}`} title="Archive">
+                <Archive />
+              </Button>
             )}
           </li>
         ))}
@@ -128,7 +107,7 @@ function ArchiveDialog({ file, onClose }: { file: PatientFileDTO; onClose: () =>
   const [error, setError] = useState<string>();
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent title="Archive document" description={`“${file.fileName}” will be hidden from the record and the patient portal. It is kept for the retention period and is not deleted.`}>
+      <DialogContent title="Archive document" description={`“${file.fileName}” will be hidden from the record. It is kept for the retention period and is not deleted.`}>
         <label htmlFor="archive-reason" className="text-sm font-medium text-ink-700">
           Reason
         </label>

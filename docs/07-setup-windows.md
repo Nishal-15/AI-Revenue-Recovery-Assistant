@@ -179,6 +179,7 @@ npm run verify:e2e
 | View / download those files | ✓ | — | ✓ | — | — | — | — |
 | Book appointments | ✓ | ✓ | ✓ own diary | — | ✓ | — | request a visit |
 | Approve / reschedule | ✓ | ✓ | ✓ own diary | — | ✓ | — | own visits |
-| Patient portal | — | — | — | — | — | — | visits, requests, consent forms, profile |
+| Schedule follow-up reviews | ✓ | ✓ | ✓ own / unassigned | ✓ | — | — | sees own (doctor assigned), sets reminder |
+| Patient portal | — | — | — | — | — | — | visits, requests, reviews, reminders |
 
-Every file upload, view and download is written to the audit log. Patients can still request a full export of their data from **Profile & privacy** (a legal right under India's DPDP Act).
+Every file upload, view and download is written to the audit log. Patients never see clinical files. Requests for a copy of their data, corrections or erasure (rights under India's DPDP Act) come to the clinic by phone or email; handle them from the patient's record.

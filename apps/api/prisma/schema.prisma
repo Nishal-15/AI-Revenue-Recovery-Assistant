@@ -270,6 +270,7 @@ model User {
   auditLogs      AuditLog[]
   clinicalNotes  ClinicalNote[]
   uploadedFiles  MedicalFile[]
+  reviewsCreated PatientReview[]     @relation("ReviewCreatedBy")
 
   @@index([role, status])
   @@map("users")
@@ -420,6 +421,7 @@ model Doctor {
   visitRequests   VisitRequest[]
   treatmentPlans  TreatmentPlan[]
   prescriptions   Prescription[]
+  reviews         PatientReview[]
 
   @@map("doctors")
 }
@@ -538,6 +540,7 @@ model Patient {
   invoices       Invoice[]
   notifications  Notification[]
   waitingEntries WaitingRoomEntry[]
+  reviews        PatientReview[]
 
   @@index([phone])
   @@index([phoneE164])
@@ -1391,4 +1394,45 @@ model DoctorDailyDigest {
 
   @@unique([doctorId, date])
   @@map("doctor_daily_digests")
+}
+
+enum ReviewStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+/// A follow-up review date for a patient, scheduled by the clinic (Super Admin, Doctor or Nurse).
+/// The patient sees it only once a doctor is assigned, and may set their own reminder for it.
+model PatientReview {
+  id                String       @id @default(cuid())
+  patientId         String
+  patient           Patient      @relation(fields: [patientId], references: [id])
+  doctorId          String?
+  doctor            Doctor?      @relation(fields: [doctorId], references: [id])
+  /// clinic-local calendar date of the review
+  reviewDate        DateTime     @db.Date
+  /// optional part of the day (no exact time — the clinic confirms on the day)
+  period            DayPeriod?
+  /// short, non-clinical label the patient sees, e.g. "Post-treatment review"
+  purpose           String?
+  status            ReviewStatus @default(SCHEDULED)
+  createdById       String
+  createdBy         User         @relation("ReviewCreatedBy", fields: [createdById], references: [id])
+  /// when to remind the patient (set by the patient, or by staff on their behalf); null = no reminder
+  remindAt          DateTime?    @db.Timestamptz(3)
+  reminderSetByRole Role?
+  /// set when the reminder is claimed for sending — at most one reminder per remindAt
+  reminderSentAt    DateTime?    @db.Timestamptz(3)
+  completedAt       DateTime?    @db.Timestamptz(3)
+  cancelledAt       DateTime?    @db.Timestamptz(3)
+  cancelReason      String?
+  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@index([patientId, reviewDate])
+  @@index([doctorId, reviewDate])
+  @@index([status, reviewDate])
+  @@index([remindAt])
+  @@map("patient_reviews")
 }

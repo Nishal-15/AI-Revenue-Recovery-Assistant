@@ -17,6 +17,8 @@ Dental OS sends appointment messages through Meta's **WhatsApp Cloud API**. All 
 | Visit request received (patient chose a day + morning/afternoon/evening) | `visit_request_received_v1` | first name, service, day, part of day, reference |
 | Doctor fully booked → alternative times offered | `visit_request_alternatives_v1` | first name, service, day, part of day, portal link |
 | Visit request declined | `visit_request_declined_v1` | first name, service, day, portal link |
+| Review scheduled by the clinic (doctor assigned) | `review_scheduled_v1` | first name, purpose ("Post-treatment review"), when ("on Thu, 10 Dec (morning)"), doctor |
+| Review reminder (time chosen by the patient) | `review_reminder_v1` | first name, when ("tomorrow"), purpose, doctor |
 | Payment received | `payment_receipt_v1` | first name, amount, invoice no., portal link |
 
 Behaviour:

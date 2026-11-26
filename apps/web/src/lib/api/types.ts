@@ -286,3 +286,36 @@ export interface MyDocumentDTO {
   createdAt: string;
   releasedAt?: string | null;
 }
+
+/** A follow-up review as the clinic sees it (patient fields are identification-level only). */
+export interface ReviewDTO {
+  id: string;
+  patientId: string;
+  patient: { id: string; patientCode: string; firstName: string; lastName: string };
+  doctor: { id: string; name: string } | null;
+  reviewDate: string;
+  period: 'MORNING' | 'AFTERNOON' | 'EVENING' | null;
+  purpose: string | null;
+  status: 'SCHEDULED' | 'COMPLETED' | 'CANCELLED';
+  remindAt: string | null;
+  reminderSetByRole: string | null;
+  reminderSentAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  createdAt: string;
+  createdBy: string;
+  createdByRole: string;
+}
+
+/** A review as the patient sees it. */
+export interface MyReviewDTO {
+  id: string;
+  reviewDate: string;
+  period: 'MORNING' | 'AFTERNOON' | 'EVENING' | null;
+  purpose: string | null;
+  status: 'SCHEDULED' | 'COMPLETED' | 'CANCELLED';
+  doctor: string | null;
+  remindAt: string | null;
+  reminderSentAt: string | null;
+}

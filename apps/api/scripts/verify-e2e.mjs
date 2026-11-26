@@ -192,6 +192,7 @@ async function main() {
     check('RBAC: receptionist cannot read audit log (403)', (await call('GET', '/audit', { token: reception })).status === 403);
     check('RBAC: receptionist cannot create a Super Admin (403)', (await call('POST', '/staff', { token: reception, body: { firstName: 'X', lastName: 'Y', email: `x.${tag}@e2e.test`, role: 'SUPER_ADMIN' } })).status === 403);
     check('RBAC: receptionist cannot view analytics (403)', (await call('GET', '/analytics/dashboard', { token: reception })).status === 403);
+    check('RBAC: receptionist cannot schedule reviews (403)', (await call('POST', '/reviews', { token: reception, body: { patientId: pA.data?.id, reviewDate: '2030-01-01' } })).status === 403);
   }
   const reg = await call('POST', '/auth/register', {
     body: { firstName: 'E2E', lastName: `Patient ${tag}`, email: `patient.${tag}@e2e.test`, phone: phone(50), dateOfBirth: '1988-02-02', gender: 'OTHER', password: strongPassword(), acceptPrivacyPolicy: true },
@@ -228,7 +229,10 @@ async function main() {
   if (patientToken) {
     check('RBAC: patient cannot list all patients (403)', (await call('GET', '/patients', { token: patientToken })).status === 403);
     check('RBAC: patient cannot open another patient (403)', (await call('GET', `/patients/${pA.data?.id}`, { token: patientToken })).status === 403);
-    check('RBAC: patient can read own profile', (await call('GET', '/me/profile', { token: patientToken })).status === 200);
+    check('RBAC: patient reads their own dashboard', (await call('GET', '/me/dashboard', { token: patientToken })).status === 200);
+    for (const [m, p] of [['GET', '/me/profile'], ['PATCH', '/me/profile'], ['GET', '/me/documents'], ['GET', '/me/consents'], ['POST', '/me/consents'], ['GET', '/me/export'], ['POST', '/me/erasure-request']]) {
+      check(`Portal: ${m} ${p} no longer exists (404)`, (await call(m, p, { token: patientToken, body: m === 'GET' ? undefined : {} })).status === 404);
+    }
     check('RBAC: patient cannot read billing reports (403)', (await call('GET', '/billing/outstanding', { token: patientToken })).status === 403);
   }
 
@@ -432,7 +436,7 @@ async function main() {
     }
   }
 
-  // ── 5c-2. Documents: identification, idempotency, release, archive, patient ownership ─
+  // ── 5c-2. Documents: identification, idempotency, archive; patients never see clinical files ─
   if (nurse && doctorToken && patientToken && patientBToken) {
     const ident = await call('GET', `/patients/identify?q=${encodeURIComponent(`Alpha ${tag}`)}`, { token: nurse });
     const hit = ident.data?.[0] ?? {};
@@ -447,24 +451,16 @@ async function main() {
     const receipts = await call('GET', `/files/uploads/mine?patientId=${pA.data.id}`, { token: nurse });
     const rec = receipts.data?.find?.((r) => r.id === first.data?.id) ?? {};
     check('Nurse: sees upload metadata to verify it, nothing more', receipts.status === 200 && rec.fileName === 'case-sheet.pdf' && !('s3Key' in rec) && !('sha256' in rec), JSON.stringify(Object.keys(rec)));
-    check('Nurse: cannot release documents (403)', (await call('POST', `/files/${first.data?.id}/release`, { token: nurse, body: { release: true } })).status === 403);
+    check('Documents: there is no "release to patient" route any more (404)', (await call('POST', `/files/${first.data?.id}/release`, { token: admin.token, body: { release: true } })).status === 404);
 
     const pid = reg.data.user.patientId;
     const doc = await upload(doctorToken, { patientId: pid, kind: 'REPORT', description: 'E2E CBC' }, pdf, 'cbc.pdf', 'application/pdf');
     check('Documents: doctor uploads for a patient', doc.status === 201);
-    const before = await call('GET', '/me/documents', { token: patientToken });
-    check('Documents: not visible to the patient until released', before.status === 200 && !before.data.some((d) => d.id === doc.data?.id));
-    const rel = await call('POST', `/files/${doc.data?.id}/release`, { token: doctorToken, body: { release: true } });
-    check('Documents: doctor releases it to the patient', rel.status === 201 && rel.data?.visibleToPatient === true, `status ${rel.status}`);
-    const after = await call('GET', '/me/documents', { token: patientToken });
-    check('Documents: patient now sees it in their library', after.data?.some?.((d) => d.id === doc.data?.id && d.kindLabel === 'Lab report'));
-    const own = await raw(patientToken, `/me/documents/${doc.data?.id}/content?download=1`);
-    check('Documents: patient downloads their own released document', own.status === 200 && own.body.equals(pdf) && /^attachment/.test(own.headers.get('content-disposition') ?? ''));
-    check("Security: patient B cannot open patient A's document via the portal route (404)", (await raw(patientBToken, `/me/documents/${doc.data?.id}/content`)).status === 404);
+    check('Documents: the patient has no document library (404)', (await call('GET', '/me/documents', { token: patientToken })).status === 404);
+    check('Documents: the patient cannot open their own clinical file (403)', (await raw(patientToken, `/files/${doc.data?.id}/content`)).status === 403);
     check("Security: patient B cannot open patient A's document via the staff route (403)", (await raw(patientBToken, `/files/${doc.data?.id}/content`)).status === 403);
     check('Security: patient cannot list documents by changing the patient id (403)', (await call('GET', `/files?patientId=${pA.data.id}`, { token: patientToken })).status === 403);
-    check('Security: a made-up document id reveals nothing (404)', (await raw(patientToken, `/me/documents/clx0000000000000000000000/content`)).status === 404);
-    check('Security: patient cannot open an unreleased document of their own (404)', (await raw(patientToken, `/me/documents/${first.data?.id}/content`)).status === 404);
+    check('Security: a made-up document id reveals nothing (404)', (await raw(admin.token, `/files/clx0000000000000000000000/content`)).status === 404);
     check('Security: unauthenticated document access refused (401)', (await fetch(`${API}/files/${doc.data?.id}/content`)).status === 401);
 
     const arch = await call('POST', `/files/${doc.data?.id}/archive`, { token: admin.token, body: { reason: 'E2E archive test' } });
@@ -472,7 +468,6 @@ async function main() {
     const adminList = await call('GET', `/files?patientId=${pid}`, { token: admin.token });
     const adminAll = await call('GET', `/files?patientId=${pid}&includeArchived=true`, { token: admin.token });
     check('Documents: archived document leaves the normal list but is retained', !adminList.data.some((d) => d.id === doc.data?.id) && adminAll.data.some((d) => d.id === doc.data?.id && d.archivedAt));
-    check('Documents: archived document is withdrawn from the patient', (await raw(patientToken, `/me/documents/${doc.data?.id}/content`)).status === 404);
 
     const dayDoc = await call('GET', '/appointments/day', { token: doctorToken });
     check("Schedule: doctor gets their own day (clinic time)", dayDoc.status === 200 && dayDoc.data?.doctor?.id === docId && dayDoc.data?.timeZone === 'Asia/Kolkata', `${dayDoc.status} ${dayDoc.data?.date}`);
@@ -480,6 +475,7 @@ async function main() {
     check("Security: patient cannot read a doctor's schedule (403)", (await call('GET', `/appointments/day?doctorId=${docId}`, { token: patientToken })).status === 403);
 
     await call('PATCH', '/me/profile', { token: patientToken, body: { role: 'SUPER_ADMIN', city: 'E2E Escalation' } });
+    await call('POST', '/reviews', { token: patientToken, body: { patientId: pid, reviewDate: '2030-01-01' } });
     const meAfter = await call('GET', '/auth/me', { token: patientToken });
     check('Security: a patient cannot change their own role', meAfter.data?.role === 'PATIENT', meAfter.data?.role);
 
@@ -549,6 +545,10 @@ async function main() {
     const { PrismaClient } = await import('@prisma/client');
     const db = new PrismaClient();
     const streamCtl = new AbortController();
+    // The summary is claimed once per doctor per day, at the first job run after its time — so
+    // fix the test's summary settings up front (otherwise the result depends on the time of day).
+    const original = (await call('GET', '/settings', { token: admin.token })).data;
+    await call('PUT', '/settings', { token: admin.token, body: { ...original, doctorDailySchedule: { enabled: true, time: '00:00', sendWhenEmpty: true } } });
     try {
       const pid = reg.data.user.patientId;
       const svc = services.slice(0, 2).find((x) => x.isBookableOnline) ?? services[0];
@@ -668,8 +668,6 @@ async function main() {
       check('Durability: a reminder stuck mid-send after a crash is recovered and sent', recovered.status === 'SENT', recovered.status);
 
       // G. Daily summary at the configured time, once per doctor per day.
-      const original = (await call('GET', '/settings', { token: admin.token })).data;
-      await call('PUT', '/settings', { token: admin.token, body: { ...original, doctorDailySchedule: { enabled: true, time: '00:00', sendWhenEmpty: true } } });
       await call('POST', '/ops/notifications/run', { token: admin.token });
       await call('POST', '/ops/notifications/run', { token: admin.token });
       const digests = await db.doctorDailyDigest.count({ where: { doctorId: docId } });
@@ -702,6 +700,75 @@ async function main() {
     }
   } else {
     check('Notification section ran', false, 'needs DATABASE_URL and the doctor/patient tokens');
+  }
+
+  // ── 5g. Follow-up reviews: clinic schedules; patient sees them once a doctor is assigned and sets a reminder ─
+  if (nurse && doctorToken && docId && patientToken && patientBToken) {
+    const pid = reg.data.user.patientId;
+    const plus = (d) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10);
+    const istAt = (dateISO, hhmm) => new Date(`${dateISO}T${hhmm}:00+05:30`).toISOString();
+
+    const created = await call('POST', '/reviews', { token: nurse, body: { patientId: pid, reviewDate: plus(10), period: 'MORNING', purpose: 'E2E healing check' } });
+    check('Reviews: nurse schedules a review', created.status === 201 && created.data?.status === 'SCHEDULED' && created.data?.doctor === null, `status ${created.status} ${created.data?.message ?? ''}`);
+    check('Reviews: nurse sees identification-level patient data only', created.data && !('phone' in created.data.patient) && !('email' in created.data.patient), JSON.stringify(Object.keys(created.data?.patient ?? {})));
+    const rid = created.data?.id;
+    check('Reviews: hidden from the patient until a doctor is assigned', !(await call('GET', '/me/reviews', { token: patientToken })).data?.some?.((r) => r.id === rid));
+
+    const assigned = await call('PATCH', `/reviews/${rid}`, { token: nurse, body: { doctorId: docId } });
+    check('Reviews: nurse assigns the doctor', assigned.status === 200 && assigned.data?.doctor?.id === docId, `status ${assigned.status} ${assigned.data?.message ?? ''}`);
+    const mine = await call('GET', '/me/reviews', { token: patientToken });
+    const seen = mine.data?.find?.((r) => r.id === rid);
+    check('Reviews: patient now sees it with the doctor and date', mine.status === 200 && seen?.doctor && seen.reviewDate === plus(10) && seen.period === 'MORNING');
+    check('Reviews: patient view carries no internal fields', seen && !('createdBy' in seen) && !('patientId' in seen) && !('cancelReason' in seen), JSON.stringify(Object.keys(seen ?? {})));
+    check('Reviews: patient is told in-app that a review was scheduled', (await call('GET', '/inbox?take=50', { token: patientToken })).data?.some?.((n) => n.type === 'review.scheduled'));
+    check('Reviews: doctor is told a review was assigned to them', (await call('GET', '/inbox?take=50', { token: doctorToken })).data?.some?.((n) => n.type === 'review'));
+    const dash = await call('GET', '/me/dashboard', { token: patientToken });
+    check('Reviews: the next review appears on the patient overview', dash.data?.nextReview?.id === rid);
+
+    const remindAt = istAt(plus(9), '09:00');
+    const setR = await call('PUT', `/me/reviews/${rid}/reminder`, { token: patientToken, body: { remindAt } });
+    check('Reminder: patient sets "1 day before at 9 am"', setR.status === 200 && setR.data?.remindAt === remindAt, `status ${setR.status} ${setR.data?.message ?? ''}`);
+    check('Reminder: a time after the review day is refused (400)', (await call('PUT', `/me/reviews/${rid}/reminder`, { token: patientToken, body: { remindAt: istAt(plus(11), '09:00') } })).status === 400);
+    check('Reminder: a time in the past is refused (400)', (await call('PUT', `/me/reviews/${rid}/reminder`, { token: patientToken, body: { remindAt: new Date(Date.now() - 60_000).toISOString() } })).status === 400);
+    check("Security: patient B cannot change patient A's reminder (404)", (await call('PUT', `/me/reviews/${rid}/reminder`, { token: patientBToken, body: { remindAt } })).status === 404);
+    check("Security: patient B never sees patient A's reviews", !(await call('GET', '/me/reviews', { token: patientBToken })).data?.some?.((r) => r.id === rid));
+    check('Security: patients cannot use the clinic review routes (403)', (await call('GET', '/reviews', { token: patientToken })).status === 403 && (await call('PATCH', `/reviews/${rid}`, { token: patientToken, body: { reviewDate: plus(20) } })).status === 403);
+    check('Security: unauthenticated review access refused (401)', (await call('GET', '/me/reviews')).status === 401);
+
+    const moved = await call('PATCH', `/reviews/${rid}`, { token: admin.token, body: { reviewDate: plus(13) } });
+    check('Reviews: Super Admin moves the date; the reminder keeps its distance (1 day before)', moved.status === 200 && moved.data?.remindAt === istAt(plus(12), '09:00'), `${moved.status} ${moved.data?.remindAt}`);
+    check('Reviews: patient is told the review moved', (await call('GET', '/inbox?take=50', { token: patientToken })).data?.some?.((n) => n.type === 'review.moved'));
+    check('Reviews: a past date is refused (400)', (await call('PATCH', `/reviews/${rid}`, { token: admin.token, body: { reviewDate: plus(-3) } })).status === 400);
+    check('Reviews: a doctor schedules for themselves by default', (await call('POST', '/reviews', { token: doctorToken, body: { patientId: pA.data.id, reviewDate: plus(5) } })).data?.doctor?.id === docId);
+    if (doctor2Id) {
+      check("Security: doctor cannot schedule into another doctor's name (403)", (await call('POST', '/reviews', { token: doctorToken, body: { patientId: pid, reviewDate: plus(5), doctorId: doctor2Id } })).status === 403);
+      const other = await call('POST', '/reviews', { token: admin.token, body: { patientId: pid, reviewDate: plus(6), doctorId: doctor2Id } });
+      check("Security: doctor cannot change another doctor's review (403)", (await call('PATCH', `/reviews/${other.data?.id}`, { token: doctorToken, body: { reviewDate: plus(7) } })).status === 403);
+      check("Reviews: a doctor's list holds only their own and unassigned reviews", !(await call('GET', '/reviews?status=SCHEDULED', { token: doctorToken })).data?.some?.((r) => r.id === other.data?.id));
+    }
+
+    // Delivery: a reminder due now goes out exactly once (in-app first), however often the job runs.
+    await call('PUT', `/reviews/${rid}/reminder`, { token: nurse, body: { remindAt: new Date(Date.now() + 2_500).toISOString() } });
+    await sleep(3_200);
+    const run1 = await call('POST', '/ops/notifications/run', { token: admin.token });
+    const run2 = await call('POST', '/ops/notifications/run', { token: admin.token });
+    check('Reminder: the due review reminder is sent', run1.status === 201 && run1.data?.reviewReminders?.sent >= 1, JSON.stringify(run1.data?.reviewReminders));
+    check('Reminder: running the job again sends nothing twice', run2.data?.reviewReminders?.sent === 0, JSON.stringify(run2.data?.reviewReminders));
+    const rem = (await call('GET', '/inbox?take=50', { token: patientToken })).data?.filter?.((n) => n.type === 'review.reminder') ?? [];
+    check('Reminder: exactly one in-app review reminder, worded with the day', rem.length === 1 && /^Reminder: your review is (today|tomorrow|on .+)$/.test(rem[0]?.title ?? ''), rem.map((n) => n.title).join(' | '));
+    check('Reminder: the patient sees that it was sent', !!(await call('GET', '/me/reviews', { token: patientToken })).data?.find?.((r) => r.id === rid)?.reminderSentAt);
+
+    const done = await call('POST', `/reviews/${rid}/complete`, { token: doctorToken });
+    check('Reviews: the doctor marks it done', done.status === 201 && done.data?.status === 'COMPLETED');
+    check('Reviews: a completed review cannot be changed (409)', (await call('PATCH', `/reviews/${rid}`, { token: admin.token, body: { reviewDate: plus(20) } })).status === 409);
+    const c2 = await call('POST', '/reviews', { token: admin.token, body: { patientId: pid, reviewDate: plus(30), doctorId: docId, purpose: 'E2E cancel test' } });
+    const cancelled = await call('POST', `/reviews/${c2.data?.id}/cancel`, { token: nurse, body: { reason: 'E2E — not needed' } });
+    check('Reviews: cancelled with a reason; the patient is told politely', cancelled.status === 201 && cancelled.data?.status === 'CANCELLED' && (await call('GET', '/inbox?take=50', { token: patientToken })).data?.some?.((n) => n.type === 'review.cancelled'));
+    check('Reviews: cancelled reviews leave the patient list', !(await call('GET', '/me/reviews', { token: patientToken })).data?.some?.((r) => r.id === c2.data?.id));
+    const audit = await call('GET', '/audit?action=review.create&pageSize=5', { token: admin.token });
+    check('Reviews: every change is audited', audit.data?.items?.length >= 1);
+  } else {
+    check('Reviews section ran', false, 'missing nurse/doctor/patient tokens');
   }
 
   // ── 6. Billing ───────────────────────────────────────────────────────────
