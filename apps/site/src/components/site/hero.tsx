@@ -66,7 +66,7 @@ export function HomeHero() {
       <div className="container-luxe grid min-h-[100svh] items-center gap-14 pt-32 pb-20 lg:grid-cols-[1.1fr_1fr] lg:pt-28">
         <div className="relative z-10">
           <p data-hero="fade" className="eyebrow mb-7 flex items-center gap-3 text-champagne-400">
-            <span className="h-px w-10 bg-champagne-500" aria-hidden /> Luxury dentistry · Bandra, Mumbai
+            <span className="h-px w-10 bg-champagne-500" aria-hidden /> Luxury dentistry · Kilpauk, Chennai
           </p>
           <h1 className="text-[3.1rem] leading-[0.98] sm:text-7xl lg:text-[5.6rem]">
             The art &amp; science

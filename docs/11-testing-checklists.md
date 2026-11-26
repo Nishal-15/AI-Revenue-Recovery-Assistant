@@ -39,7 +39,7 @@ It needs `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` and `E2E_OTP_LOG`; see `apps/ap
 
 - [ ] The only pages are **Upload documents**, **Reviews** and **Notifications**.
 - [ ] **Reviews**: schedule a review and assign a doctor. Patient details show name, Patient ID and birth year only.
-- [ ] Search shows only name, Patient ID, birth year and the last 4 phone digits. Uploading needs the "I have checked this is…" tick.
+- [ ] Search shows only name, Patient ID, birth year and the last 4 phone digits.
 - [ ] Upload several files across categories. A tick appears only after the server has stored them. A double click doesn't create two records.
 - [ ] "Your uploads for this patient" lists metadata only. There's no View or Download anywhere, and opening `/admin/...` or `/doctor/...` redirects back.
 

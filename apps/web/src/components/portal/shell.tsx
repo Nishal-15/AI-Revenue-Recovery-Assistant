@@ -1,6 +1,6 @@
 'use client';
 
-import { Bell, CalendarCheck, CalendarDays, CalendarPlus, Home, LogOut } from 'lucide-react';
+import { Bell, CalendarCheck, CalendarDays, CalendarPlus, Home, LogOut, MapPin, Phone } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -10,7 +10,7 @@ import { Skeleton } from '@/components/ui/primitives';
 import { api } from '@/lib/api/client';
 import { useRequireSession } from '@/lib/api/hooks';
 import { NotificationBell } from '@/components/notifications/notification-center';
-import { isDemo } from '@/lib/site-config';
+import { isDemo, site } from '@/lib/site-config';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth-store';
 
@@ -79,6 +79,19 @@ export function PortalShell({ children }: { children: ReactNode }) {
       <main id="main" className="container-luxe py-10">
         {children}
       </main>
+      <footer className="border-t border-ink-900/[0.06] bg-white">
+        <div className="container-luxe flex flex-col gap-3 py-6 text-sm text-ink-500 sm:flex-row sm:items-center sm:justify-between">
+          <p className="flex items-start gap-2">
+            <MapPin className="mt-0.5 size-4 shrink-0 text-champagne-600" aria-hidden />
+            <span>
+              <span className="font-medium text-ink-800">{site.name}</span> · {site.address.street}, {site.address.locality}, {site.address.city} {site.address.postalCode}
+            </span>
+          </p>
+          <a href={site.phoneHref} className="flex shrink-0 items-center gap-2 font-medium text-ink-800 hover:text-champagne-700">
+            <Phone className="size-4 text-champagne-600" aria-hidden /> {site.phone}
+          </a>
+        </div>
+      </footer>
     </div>
   );
 }

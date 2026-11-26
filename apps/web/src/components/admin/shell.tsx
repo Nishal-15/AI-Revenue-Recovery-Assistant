@@ -99,7 +99,7 @@ export function StaffShell({ children, area }: { children: ReactNode; area: Staf
         )}
       >
         <div className="flex items-center gap-3 px-6 py-6">
-          <Monogram className="text-porcelain-50" />
+          <Monogram onDark />
           <div className="leading-tight">
             <p className="font-display text-xl">äesthetiq</p>
             <p className="text-[0.6rem] tracking-[0.3em] text-champagne-300 uppercase">{cfg.label === 'Dental OS' ? 'Dental OS' : `Dental OS · ${cfg.label}`}</p>

@@ -44,10 +44,12 @@ const schema = z.object({
     .refine((v) => Buffer.from(v, 'base64').length === 32, 'FIELD_ENCRYPTION_KEY must be 32 bytes base64'),
 
   CLINIC_TIMEZONE: z.string().default('Asia/Kolkata'),
-  CLINIC_STATE_CODE: z.string().length(2).default('27'),
+  CLINIC_STATE_CODE: z.string().length(2).default('33'), // GST state code — 33 = Tamil Nadu
   CLINIC_GSTIN: z.string().optional(),
   CLINIC_NAME: z.string().default('äesthetiq foundation'),
-  CLINIC_PHONE: z.string().default(''),
+  CLINIC_PHONE: z.string().default('+91 81900 27273'),
+  /** printed in confirmations and reminders */
+  CLINIC_ADDRESS: z.string().default('475, Kilpauk Garden Road, Aspiran Garden Colony, Kilpauk, Chennai, Tamil Nadu 600010'),
   ADMIN_ALERT_EMAIL: z.string().optional(),
 
   // Storage

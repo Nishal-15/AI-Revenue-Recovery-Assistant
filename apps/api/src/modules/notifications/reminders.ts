@@ -133,7 +133,7 @@ export class ReminderService {
       });
       await this.notifications.dispatch({
         template: 'appointment_reminder',
-        data: { firstName: a.patient.firstName, service: a.service.name, doctor: doctorName(a.doctor), when, relative: when, phone: env().CLINIC_PHONE, location: env().CLINIC_NAME, link: `${env().APP_URL}/portal/appointments` },
+        data: { firstName: a.patient.firstName, service: a.service.name, doctor: doctorName(a.doctor), when, relative: when, phone: env().CLINIC_PHONE, location: `${env().CLINIC_NAME}, ${env().CLINIC_ADDRESS}`, link: `${env().APP_URL}/portal/appointments` },
         recipients: { email: a.patient.email, phone: a.patient.phone },
         optIns: { whatsapp: a.patient.whatsappOptIn, sms: a.patient.smsOptIn, email: a.patient.emailOptIn },
         patientId: a.patientId,

@@ -50,7 +50,6 @@ export function FileUploader({ patient: fixedPatient, canView, identify }: { pat
   const [description, setDescription] = useState('');
   const [items, setItems] = useState<Item[]>([]);
   const [drag, setDrag] = useState(false);
-  const [confirmed, setConfirmed] = useState(!!fixedPatient);
   const input = useRef<HTMLInputElement>(null);
   const busy = items.some((i) => i.status === 'uploading');
   const recent = useApiQuery<UploadReceiptDTO[]>(['my-uploads', patient?.id], patient && !canView ? `/files/uploads/mine?patientId=${patient.id}` : null);
@@ -83,29 +82,19 @@ export function FileUploader({ patient: fixedPatient, canView, identify }: { pat
   return (
     <div className="space-y-5">
       {!fixedPatient && (
-        <Field label="1 · Patient" htmlFor="up-patient" hint="Search by name, Patient ID or phone. Check the Patient ID and birth year before uploading.">
+        <Field label="1 · Patient" htmlFor="up-patient" hint="Search by name, Patient ID or phone.">
           <PatientPicker
             identify={identify}
             id="up-patient"
             value={patient}
             onChange={(p) => {
               setPatient(p);
-              setConfirmed(false);
               setItems([]);
             }}
           />
         </Field>
       )}
-      {patient && !fixedPatient && (
-        <label className="flex items-start gap-2 rounded-xl border border-champagne-400 bg-champagne-200/30 p-3 text-sm text-ink-800">
-          <input type="checkbox" className="mt-0.5 size-4 accent-ink-900" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-          <span>
-            I have checked this is <strong>{patient.firstName} {patient.lastName}</strong> ({patient.patientCode}).
-          </span>
-        </label>
-      )}
-
-      <fieldset disabled={!patient || !confirmed} className={cn((!patient || !confirmed) && 'opacity-50')}>
+      <fieldset disabled={!patient} className={cn(!patient && 'opacity-50')}>
         <legend className="mb-2 text-sm font-medium text-ink-700">{fixedPatient ? 'Document type' : '2 · Document type'}</legend>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup">
           {UPLOADABLE_FILE_KINDS.map((k) => {
@@ -129,7 +118,7 @@ export function FileUploader({ patient: fixedPatient, canView, identify }: { pat
       </fieldset>
 
       <Field label="Note (optional)" htmlFor="up-desc" hint="E.g. “OPG before implant”, “CBC report 12 Oct”, tooth numbers">
-        <Input id="up-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} disabled={!patient || !confirmed} />
+        <Input id="up-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} disabled={!patient} />
       </Field>
 
       <div
@@ -141,13 +130,13 @@ export function FileUploader({ patient: fixedPatient, canView, identify }: { pat
         onDrop={(e) => {
           e.preventDefault();
           setDrag(false);
-          if (patient && confirmed && e.dataTransfer.files.length) void upload(e.dataTransfer.files);
+          if (patient && e.dataTransfer.files.length) void upload(e.dataTransfer.files);
         }}
-        className={cn('rounded-3xl border-2 border-dashed p-8 text-center transition', drag ? 'border-champagne-500 bg-champagne-200/30' : 'border-ink-900/15 bg-porcelain-50', (!patient || !confirmed) && 'opacity-50')}
+        className={cn('rounded-3xl border-2 border-dashed p-8 text-center transition', drag ? 'border-champagne-500 bg-champagne-200/30' : 'border-ink-900/15 bg-porcelain-50', !patient && 'opacity-50')}
       >
         <Upload className="mx-auto size-8 text-champagne-700" aria-hidden />
-        <p className="mt-3 text-ink-800">{!patient ? 'Choose a patient first' : !confirmed ? 'Confirm the patient first' : 'Drag files here, or'}</p>
-        <Button type="button" variant="ink" className="mt-3" disabled={!patient || !confirmed || busy} onClick={() => input.current?.click()}>
+        <p className="mt-3 text-ink-800">{!patient ? 'Choose a patient first' : 'Drag files here, or'}</p>
+        <Button type="button" variant="ink" className="mt-3" disabled={!patient || busy} onClick={() => input.current?.click()}>
           Choose files
         </Button>
         <p className="mt-3 text-xs text-ink-400">JPG, PNG, WebP, PDF or DICOM · up to {MAX_UPLOAD_BYTES / 1024 / 1024} MB each · several at once</p>

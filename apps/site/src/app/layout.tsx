@@ -15,10 +15,10 @@ const manrope = Manrope({ subsets: ['latin'], variable: '--font-manrope', displa
 
 export const metadata: Metadata = {
   metadataBase: new URL(site.url),
-  title: { default: `${site.name} — Luxury dental clinic in Mumbai`, template: `%s · ${site.name}` },
+  title: { default: `${site.name} — Luxury dental clinic in Chennai`, template: `%s · ${site.name}` },
   description: site.description,
   applicationName: site.name,
-  keywords: ['dentist Bandra', 'luxury dental clinic Mumbai', 'smile design', 'dental implants Mumbai', 'clear aligners', 'microscope root canal', 'teeth whitening'],
+  keywords: ['dentist Kilpauk', 'dentist Chennai', 'luxury dental clinic Chennai', 'smile design', 'dental implants Chennai', 'clear aligners', 'microscope root canal', 'teeth whitening'],
   formatDetection: { telephone: true, email: true, address: true },
   openGraph: { siteName: site.name, locale: site.locale, type: 'website' },
   robots: { index: true, follow: true, googleBot: { index: true, follow: true, 'max-image-preview': 'large' } },

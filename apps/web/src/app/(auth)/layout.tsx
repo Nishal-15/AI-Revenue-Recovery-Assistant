@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Logo } from '@/components/site/brand';
-import { websiteUrl } from '@/lib/site-config';
+import { MapPin, Phone } from 'lucide-react';
+import { site, websiteUrl } from '@/lib/site-config';
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -17,9 +18,25 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         <Logo tone="light" className="relative" />
         <div className="relative max-w-md">
           <p className="font-display text-5xl leading-[1.05]">Your care, beautifully organised.</p>
-          <p className="mt-6 text-porcelain-200/70">Appointments, treatment plans, prescriptions, X-rays and invoices — encrypted and always within reach.</p>
+          <p className="mt-6 text-porcelain-200/70">Request a visit, see when it’s confirmed, follow your review dates and choose your own reminders — private and always within reach.</p>
         </div>
-        <p className="relative text-xs text-porcelain-200/50">Protected by encryption, two-factor authentication for staff, and tamper-evident audit logs.</p>
+        <div className="relative space-y-4">
+          <address className="space-y-2 text-sm text-porcelain-200/80 not-italic">
+            <p className="flex items-start gap-2.5">
+              <MapPin className="mt-0.5 size-4 shrink-0 text-champagne-400" aria-hidden />
+              <span>
+                {site.address.street}, {site.address.locality}, {site.address.city}, {site.address.region} {site.address.postalCode}
+              </span>
+            </p>
+            <p className="flex items-center gap-2.5">
+              <Phone className="size-4 shrink-0 text-champagne-400" aria-hidden />
+              <a href={site.phoneHref} className="hover:text-porcelain-50">
+                {site.phone}
+              </a>
+            </p>
+          </address>
+          <p className="text-xs text-porcelain-200/50">Protected by encryption, sign-in codes for staff, and tamper-evident audit logs.</p>
+        </div>
       </aside>
       <div className="flex flex-col bg-porcelain-50 px-6 py-10 sm:px-12">
         <div className="flex items-center justify-between lg:justify-end">
@@ -29,6 +46,12 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           </a>
         </div>
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-12">{children}</div>
+        <p className="text-center text-xs text-ink-400 lg:hidden">
+          {site.address.locality}, {site.address.city} ·{' '}
+          <a href={site.phoneHref} className="hover:text-ink-700">
+            {site.phone}
+          </a>
+        </p>
       </div>
     </main>
   );

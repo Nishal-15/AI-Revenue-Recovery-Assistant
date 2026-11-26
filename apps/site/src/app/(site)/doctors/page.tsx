@@ -7,7 +7,7 @@ import { breadcrumbSchema, pageMetadata, physicianSchema } from '@/lib/seo';
 
 export const metadata = pageMetadata({
   title: 'Meet the doctors',
-  description: 'Postgraduate specialists in prosthodontics, implantology, orthodontics, endodontics and paediatric dentistry — one coordinated team in Bandra, Mumbai.',
+  description: 'Postgraduate specialists in prosthodontics, implantology, orthodontics, endodontics and paediatric dentistry — one coordinated team in Kilpauk, Chennai.',
   path: '/doctors',
 });
 

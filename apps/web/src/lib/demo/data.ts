@@ -148,7 +148,7 @@ export interface DemoReview {
 
 const FIRST = ['Aarav', 'Ishita', 'Kabir', 'Meher', 'Rohan', 'Tara', 'Vihaan', 'Anika', 'Dev', 'Kiara', 'Arjun', 'Zara', 'Neel', 'Saanvi', 'Reyansh', 'Myra', 'Aditya', 'Riya', 'Kunal', 'Nisha', 'Farhan', 'Leela', 'Siddharth', 'Pooja', 'Imran', 'Diya', 'Kartik', 'Sneha', 'Yash', 'Aisha', 'Varun', 'Gauri', 'Ritvik', 'Mira', 'Advait', 'Naina', 'Omar', 'Tanvi', 'Rahul', 'Esha'];
 const LAST = ['Mehta', 'Kapoor', 'Iyer', 'Nair', 'Shah', 'Reddy', 'Desai', 'Malhotra', 'Bose', 'Kulkarni', 'Pillai', 'Chopra', 'Joshi', 'Sinha', 'Menon', 'Rao', 'Khan', 'Fernandes', 'Ghosh', 'Patil'];
-const CITIES = ['Mumbai', 'Mumbai', 'Mumbai', 'Thane', 'Navi Mumbai', 'Pune'];
+const CITIES = ['Chennai', 'Chennai', 'Chennai', 'Tambaram', 'Avadi', 'Chengalpattu'];
 
 export function clinicCalendar(): ClinicCalendar {
   return { timeZone: TZ, openingHours: CLINIC_OPENING_HOURS, holidays: [], blocks: [] };
@@ -287,7 +287,7 @@ export function generate(now = new Date()): DemoState {
     .filter((a) => a.status === 'COMPLETED')
     .map((a, i) => {
       const svc = CATALOG_SERVICES.find((s) => svcId(s.slug) === a.serviceId)!;
-      const t = computeInvoice([{ description: svc.name, quantity: 1, unitPricePaise: svc.basePricePaise, gstRate: svc.gstRate }], { clinicStateCode: '27', placeOfSupplyStateCode: '27' });
+      const t = computeInvoice([{ description: svc.name, quantity: 1, unitPricePaise: svc.basePricePaise, gstRate: svc.gstRate }], { clinicStateCode: '33', placeOfSupplyStateCode: '33' });
       const paidRoll = r();
       const paid = paidRoll < 0.78 ? t.grandTotalPaise : paidRoll < 0.9 ? Math.round(t.grandTotalPaise / 2 / 100) * 100 : 0;
       return {

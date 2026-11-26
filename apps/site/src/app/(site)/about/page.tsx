@@ -4,7 +4,7 @@ import { pageMetadata } from '@/lib/seo';
 
 export const metadata = pageMetadata({
   title: 'About the clinic',
-  description: 'äesthetiq foundation is a specialist-led dental atelier in Bandra, Mumbai — combining digital planning, clinical precision and genuinely unhurried care.',
+  description: 'äesthetiq foundation is a specialist-led dental atelier in Kilpauk, Chennai — combining digital planning, clinical precision and genuinely unhurried care.',
   path: '/about',
 });
 

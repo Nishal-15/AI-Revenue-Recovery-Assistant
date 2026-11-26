@@ -1,7 +1,7 @@
 /**
- * Clinic identity used across the site, SEO and schema markup.
- * ⚠ PLACEHOLDERS — replace address, phone numbers, geo-coordinates and
- * registration details with the clinic's verified information before launch.
+ * Clinic identity used across the website, the portal, SEO and schema markup.
+ * Address and phone are the clinic's own. Still placeholders to confirm before launch:
+ * email, opening hours, social links and the exact map coordinates.
  */
 export const site = {
   name: 'äesthetiq foundation',
@@ -12,21 +12,22 @@ export const site = {
     'A luxury dental clinic for smile design, implants, aligners, microscope root canals and family dentistry — planned digitally, delivered with unhurried care.',
   url: process.env.NEXT_PUBLIC_SITE_URL ?? 'https://aesthetiq.example',
   locale: 'en_IN',
-  phone: '+91 22 4000 0000',
-  phoneHref: 'tel:+912240000000',
-  emergencyPhone: '+91 98200 00000',
-  emergencyPhoneHref: 'tel:+919820000000',
-  whatsapp: '919820000000',
+  phone: '+91 81900 27273',
+  phoneHref: 'tel:+918190027273',
+  emergencyPhone: '+91 81900 27273',
+  emergencyPhoneHref: 'tel:+918190027273',
+  whatsapp: '918190027273',
   email: 'concierge@aesthetiq.example',
   address: {
-    street: 'Level 3, The Atelier, 14 Waterfield Road',
-    locality: 'Bandra West',
-    city: 'Mumbai',
-    region: 'Maharashtra',
-    postalCode: '400050',
+    street: '475, Kilpauk Garden Road, Aspiran Garden Colony',
+    locality: 'Kilpauk',
+    city: 'Chennai',
+    region: 'Tamil Nadu',
+    postalCode: '600010',
     country: 'IN',
   },
-  geo: { lat: 19.0596, lng: 72.8295 },
+  /** approximate (Kilpauk Garden Road) — confirm from the clinic's Google Maps pin */
+  geo: { lat: 13.0839, lng: 80.2346 },
   hours: [
     { days: 'Monday – Saturday', time: '9:00 AM – 8:00 PM' },
     { days: 'Sunday', time: 'Closed · emergency line open' },

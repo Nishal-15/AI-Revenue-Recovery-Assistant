@@ -111,7 +111,7 @@ export default function MarketingPage() {
                 <Input id="topic" name="topic" placeholder="e.g. Clear aligners for busy professionals" />
               </Field>
               <Field label="Audience (optional)" htmlFor="audience" className="sm:col-span-2">
-                <Input id="audience" name="audience" placeholder="e.g. 28–40, Bandra & Khar, wedding season" />
+                <Input id="audience" name="audience" placeholder="e.g. 28–40, Kilpauk & Anna Nagar, wedding season" />
               </Field>
               {error && <p className="text-sm text-danger sm:col-span-2">{error}</p>}
               <Button type="submit" variant="gold" loading={busy} className="sm:col-span-2">

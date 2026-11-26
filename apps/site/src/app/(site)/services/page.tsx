@@ -9,7 +9,7 @@ import { inr, titleCase } from '@/lib/utils';
 
 export const metadata = pageMetadata({
   title: 'Treatments',
-  description: 'Smile design, veneers, whitening, guided dental implants, clear aligners, microscope root canals, children’s dentistry and emergency care in Bandra, Mumbai.',
+  description: 'Smile design, veneers, whitening, guided dental implants, clear aligners, microscope root canals, children’s dentistry and emergency care in Kilpauk, Chennai.',
   path: '/services',
 });
 

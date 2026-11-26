@@ -7,7 +7,7 @@ import { site, whatsappLink } from '@/lib/site-config';
 
 export const metadata = pageMetadata({
   title: 'Emergency dental care',
-  description: 'Same-day emergency dental care in Bandra, Mumbai for severe toothache, swelling, broken or knocked-out teeth. Call our emergency line now.',
+  description: 'Same-day emergency dental care in Kilpauk, Chennai for severe toothache, swelling, broken or knocked-out teeth. Call our emergency line now.',
   path: '/emergency',
 });
 

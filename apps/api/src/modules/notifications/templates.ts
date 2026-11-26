@@ -10,6 +10,7 @@
  * authenticated patient portal instead of attaching PHI.
  */
 import type { NotificationChannel } from '@aesthetiq/shared';
+import { env } from '../../config/env';
 
 export type TemplateData = Record<string, string>;
 
@@ -301,7 +302,9 @@ function escapeHtml(s: string): string {
 }
 
 /** Minimal, inline-styled, dark-mode-safe email shell in the brand palette. */
-export function renderEmailHtml(subject: string, text: string): string {
+export function renderEmailHtml(subject: string, text: string, clinic = { website: env().WEBSITE_URL, address: env().CLINIC_ADDRESS, phone: env().CLINIC_PHONE }): string {
+  const logo = `${clinic.website.replace(/\/$/, '')}/brand/logo-mark.png`;
+  const contact = [clinic.address, clinic.phone].filter(Boolean).map(escapeHtml).join(' · ');
   const paragraphs = escapeHtml(text)
     .split(/\n{2,}/)
     .map((p) => `<p style="margin:0 0 16px;line-height:1.6">${p.replace(/\n/g, '<br>').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" style="color:#8a6a35">$1</a>')}</p>`)
@@ -309,8 +312,8 @@ export function renderEmailHtml(subject: string, text: string): string {
   return `<!doctype html><html><body style="margin:0;background:#f6f3ee;font-family:Helvetica,Arial,sans-serif;color:#151a24">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden">
-<tr><td style="background:#0d1320;padding:28px 32px;color:#e9dcc3;font-family:Georgia,serif;font-size:22px;letter-spacing:.5px">äesthetiq <span style="color:#b8935a">foundation</span></td></tr>
+<tr><td style="background:#0d1320;padding:24px 32px;color:#e9dcc3;font-family:Georgia,serif;font-size:22px;letter-spacing:.5px"><img src="${logo}" alt="" width="40" height="40" style="vertical-align:middle;background:#ffffff;border-radius:10px;padding:3px;margin-right:12px">äesthetiq <span style="color:#b8935a">foundation</span></td></tr>
 <tr><td style="padding:32px;font-size:15px"><h1 style="font-family:Georgia,serif;font-weight:normal;font-size:22px;margin:0 0 20px">${escapeHtml(subject)}</h1>${paragraphs}</td></tr>
-<tr><td style="padding:20px 32px;background:#faf8f4;font-size:12px;color:#6b7280">This message was sent by äesthetiq foundation. It may contain confidential information intended only for the recipient.</td></tr>
+<tr><td style="padding:20px 32px;background:#faf8f4;font-size:12px;color:#6b7280">${contact ? `äesthetiq foundation · ${contact}<br>` : ''}This message was sent by äesthetiq foundation. It may contain confidential information intended only for the recipient.</td></tr>
 </table></td></tr></table></body></html>`;
 }

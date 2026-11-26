@@ -59,7 +59,7 @@ export function appointmentTemplateData(a: AppointmentWithRelations, extra: Temp
     doctor: `${doctorName(a.doctor)}`,
     when: formatWhen(a.startsAt),
     reference: a.reference,
-    location: a.mode === 'VIRTUAL' ? 'Virtual consultation — your secure video link will be shared before the call' : e.CLINIC_NAME,
+    location: a.mode === 'VIRTUAL' ? 'Virtual consultation — your secure video link will be shared before the call' : `${e.CLINIC_NAME}, ${e.CLINIC_ADDRESS}`,
     link: `${e.APP_URL}/portal/appointments`,
     ...extra,
   };

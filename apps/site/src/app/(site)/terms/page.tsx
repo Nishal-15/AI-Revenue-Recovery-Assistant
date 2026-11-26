@@ -15,7 +15,7 @@ export default function TermsPage() {
         { h: 'Fees and payments', body: <p>Prices shown are indicative starting fees. Your final fee is confirmed in a written treatment plan. GST is charged only where applicable. EMI plans are subject to approval and their own terms.</p> },
         { h: 'Patient portal accounts', body: <p>Keep your credentials confidential. You are responsible for activity under your account. Tell us immediately if you suspect unauthorised access.</p> },
         { h: 'Acceptable use', body: <p>Do not attempt to access other people’s data, probe or disrupt our systems, or upload malicious files. Uploaded files are scanned and blocked if unsafe.</p> },
-        { h: 'Governing law', body: <p>These terms are governed by the laws of India; courts at Mumbai have exclusive jurisdiction.</p> },
+        { h: 'Governing law', body: <p>These terms are governed by the laws of India; courts at Chennai have exclusive jurisdiction.</p> },
       ]}
     />
   );

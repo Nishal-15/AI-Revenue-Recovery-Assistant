@@ -22,9 +22,9 @@ const DEMO_LOGINS = [
 
 const PORTAL_COPY = {
   admin: { eyebrow: 'Dental OS · Administration', title: 'Admin sign in', sub: 'For the Super Admin and clinic office team. A sign-in code is emailed after your password.' },
-  doctor: { eyebrow: 'Dental OS · Doctors', title: 'Doctor sign in', sub: 'Your schedule, requests and patient records. A sign-in code is emailed after your password.' },
-  nurse: { eyebrow: 'Dental OS · Nursing', title: 'Nurse sign in', sub: 'Upload X-rays, lab reports and case sheets. A sign-in code is emailed after your password.' },
-  patient: { eyebrow: 'Patient portal', title: 'Patient sign in', sub: 'Request visits, see your appointments and your documents.' },
+  doctor: { eyebrow: 'Dental OS · Doctors', title: 'Doctor sign in', sub: 'Your schedule, requests, reviews and patient records. A sign-in code is emailed after your password.' },
+  nurse: { eyebrow: 'Dental OS · Nursing', title: 'Nurse sign in', sub: 'Upload X-rays, lab reports and case sheets, and schedule patient reviews. A sign-in code is emailed after your password.' },
+  patient: { eyebrow: 'Patient portal', title: 'Patient sign in', sub: 'Request a visit, see your confirmed appointments, follow your reviews and set reminders.' },
   any: { eyebrow: 'Dental OS', title: 'Sign in', sub: 'Clinic staff and patients sign in here. You’ll be taken to your dashboard.' },
 } as const;
 
