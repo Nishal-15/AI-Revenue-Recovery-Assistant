@@ -46,6 +46,9 @@ export const whatsappLink = (text = 'Hello äesthetiq, I would like to know more
 
 export const mapsQuery = encodeURIComponent(`${site.address.street}, ${site.address.locality}, ${site.address.city} ${site.address.postalCode}`);
 
+/** The clinic's live website — the "Clinic website" link on the sign-in screens. */
+export const clinicWebsiteUrl = (process.env.NEXT_PUBLIC_CLINIC_WEBSITE_URL ?? 'https://aesthetiqfoundation.in/').trim();
+
 /** The public marketing website (separate app, apps/site). Legal pages live there. */
 export const websiteUrl = (process.env.NEXT_PUBLIC_WEBSITE_URL ?? 'http://localhost:3001').replace(/\/$/, '');
 /** The Dental OS portal (apps/web). */

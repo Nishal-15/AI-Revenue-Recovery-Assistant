@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Logo } from '@/components/site/brand';
 import { MapPin, Phone } from 'lucide-react';
-import { site, websiteUrl } from '@/lib/site-config';
+import { clinicWebsiteUrl, site } from '@/lib/site-config';
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -17,7 +17,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         </svg>
         <Logo tone="light" className="relative" />
         <div className="relative max-w-md">
-          <p className="font-display text-5xl leading-[1.05]">Your care, beautifully organised.</p>
+          <p className="font-display text-5xl leading-[1.05]">Trust. Care. Precision. Ever.</p>
           <p className="mt-6 text-porcelain-200/70">Request a visit, see when it’s confirmed, follow your review dates and choose your own reminders — private and always within reach.</p>
         </div>
         <div className="relative space-y-4">
@@ -41,7 +41,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       <div className="flex flex-col bg-porcelain-50 px-6 py-10 sm:px-12">
         <div className="flex items-center justify-between lg:justify-end">
           <Logo tone="dark" className="lg:hidden" />
-          <a href={websiteUrl} className="text-sm text-ink-500 hover:text-ink-900">
+          <a href={clinicWebsiteUrl} className="text-sm text-ink-500 hover:text-ink-900">
             ← Clinic website
           </a>
         </div>
