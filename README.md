@@ -1,5 +1,7 @@
 # äesthetiq foundation — Dental OS
 
+**New here or testing? Start with [TESTING.md](TESTING.md)** — double-click setup for Windows.
+
 Monorepo:
 
 - `apps/web`: **Dental OS** portal (staff workspace and patient portal; sign-in at `/`)

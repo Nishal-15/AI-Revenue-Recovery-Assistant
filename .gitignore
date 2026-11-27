@@ -20,3 +20,4 @@ infra/terraform/**/*.tfvars
 /storage/
 .next-verify/
 .next-demo/
+release/
