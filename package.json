@@ -12,7 +12,8 @@
     "db:test": "node tools/test-db.mjs",
     "deploy:web": "npm run build -w @dental-os/web && npx --prefix deploy/cloudflare/engine wrangler pages deploy apps/web/dist --project-name revenue-recovery",
     "deploy:engine": "npm run deploy --prefix deploy/cloudflare/engine",
-    "db:setup-sql": "node tools/build-setup-sql.mjs"
+    "db:setup-sql": "node tools/build-setup-sql.mjs",
+    "pack:dental-os": "npm run build -w @dental-os/revenue-recovery && npm pack -w @dental-os/revenue-recovery --pack-destination ../aesthetiq-foundation/vendor"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.16",

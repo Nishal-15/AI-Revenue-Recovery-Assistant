@@ -3,12 +3,14 @@
  * Tailwind's preflight is intentionally NOT imported: this module renders inside
  * the dental OS, and a global reset would restyle the host app. Instead a small
  * reset is scoped to .rr-root, and all brand tokens are namespaced "rr-".
+ * Fonts are loaded by the host (the Dental OS self-hosts them; the website links Google Fonts),
+ * so the module makes no font requests of its own and fits a strict Content-Security-Policy.
  */
-@import url("https://fonts.googleapis.com/css2?family=Manrope:wght@300..800&display=swap");
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "./tokens.css";
+@import "./theme-aesthetiq.css";
 
 @source "../";
 

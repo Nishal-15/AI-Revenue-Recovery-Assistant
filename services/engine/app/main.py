@@ -53,6 +53,11 @@ def build_sender(settings: Settings) -> WhatsAppSender:
     return DryRunSender()
 
 
+# Readable progress in the console window (uvicorn only configures its own loggers).
+if not logging.getLogger().handlers:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", datefmt="%d %b %H:%M:%S")
+
+
 async def run_scheduler(pool: Pool, sender: WhatsAppSender, settings: Settings) -> None:
     """Every minute: read new replies with Gemini, then send due messages.
     Every `scan_interval_minutes`: detect leaks and plan reminders."""
@@ -63,7 +68,18 @@ async def run_scheduler(pool: Pool, sender: WhatsAppSender, settings: Settings) 
             if monotonic() - last_scan >= scan_interval_minutes * 60:
                 cycles = await asyncio.to_thread(run_detection_cycle, pool)
                 last_scan = monotonic()
-                logger.info("detection cycle finished for %d clinics", len(cycles))
+                for c in cycles:
+                    synced = (
+                        f"Dental OS sync: {c.dental_os.patients} patients, {c.dental_os.appointments} appointments, "
+                        f"{c.dental_os.followups} follow-ups, {c.dental_os.enquiries} enquiries updated - "
+                        if c.dental_os
+                        else ""
+                    )
+                    logger.info(
+                        "clinic %s - %sworklist: %d new, %d updated, %d resolved",
+                        c.clinic_id, synced, c.scan.created, c.scan.updated, c.scan.resolved,
+                    )
+                logger.info("detection cycle finished for %d clinics; next in %d minutes", len(cycles), scan_interval_minutes)
             assisted = await asyncio.to_thread(run_ai, pool, settings)
             if assisted and (assisted.replies_analysed or assisted.enquiries_classified or assisted.failed):
                 logger.info("ai assist: %s", assisted)

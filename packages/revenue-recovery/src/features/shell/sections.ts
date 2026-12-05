@@ -15,5 +15,11 @@ export const SECTIONS = {
   settings: { label: "Settings", icon: Settings2 },
 } as const satisfies Record<SectionId, Section>;
 
+/** Sections the Dental OS covers itself: patients and appointments are managed there. */
+export const HOST_MANAGED_SECTIONS: readonly SectionId[] = ["patients", "appointments"];
+
+export const visibleSections = (hostManaged: boolean): readonly SectionId[] =>
+  hostManaged ? SECTION_IDS.filter((id) => !HOST_MANAGED_SECTIONS.includes(id)) : SECTION_IDS;
+
 export const isSectionId = (value: string): value is SectionId =>
   (SECTION_IDS as readonly string[]).includes(value);

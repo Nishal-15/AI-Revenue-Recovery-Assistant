@@ -1,5 +1,6 @@
 import { Bell, Send } from "lucide-react";
 import { cx } from "../../components/ui";
+import { useRecoveryContext } from "../../data/context";
 import { useApprovals, useConversations } from "../../data/useOutreach";
 import { useWorklist } from "../../data/useWorklist";
 import { ConfirmationsPage } from "../confirmations/ConfirmationsPage";
@@ -9,7 +10,7 @@ import { ReportsPage } from "../reports/ReportsPage";
 import { SettingsPage } from "../settings/SettingsPage";
 import { TodayPage } from "../today/TodayPage";
 import { isInView } from "../worklist/worklistFilters";
-import { SECTION_IDS, SECTIONS, type SectionId } from "./sections";
+import { SECTIONS, visibleSections, type SectionId } from "./sections";
 
 type ModuleShellProps = {
   section: SectionId;
@@ -21,6 +22,7 @@ const todayLabel = () =>
 
 export const ModuleShell = ({ section, onSectionChange }: ModuleShellProps) => {
   const badges = useBadges();
+  const { hostManaged } = useRecoveryContext();
 
   return (
     <div className="flex min-h-full flex-col text-rr-on-canvas">
@@ -58,7 +60,7 @@ export const ModuleShell = ({ section, onSectionChange }: ModuleShellProps) => {
       </header>
 
       <nav aria-label="Sections" className="mt-6 flex [scrollbar-width:none] gap-2 overflow-x-auto px-4 pb-1 sm:px-8 [&::-webkit-scrollbar]:hidden">
-        {SECTION_IDS.map((id) => {
+        {visibleSections(hostManaged).map((id) => {
           const { label, icon: Icon } = SECTIONS[id];
           const active = id === section;
           const badge = id === "today" ? badges.today : id === "messages" ? badges.messages : 0;

@@ -1,6 +1,7 @@
 import { Info, Workflow } from "lucide-react";
 import { Switch } from "../../components/Switch";
 import { Card, EmptyState, ErrorBanner, ListSkeleton, Pill, cx } from "../../components/ui";
+import { useRecoveryContext } from "../../data/context";
 import { useAutomationRules, useSetRuleActive } from "../../data/useAutomations";
 import { useTemplates } from "../../data/useOutreach";
 import { LEAK_META, TONE_CLASSES } from "../../domain/leaks";
@@ -30,6 +31,7 @@ export const AutomationsPage = () => {
   const rules = useAutomationRules();
   const templates = useTemplates();
   const setActive = useSetRuleActive();
+  const { hostManaged } = useRecoveryContext();
 
   if (rules.isPending || templates.isPending) return <ListSkeleton label="Loading automatic reminders" />;
   if (rules.isError) return <ErrorBanner message={rules.error.message} />;
@@ -56,7 +58,10 @@ export const AutomationsPage = () => {
           <EmptyState icon={<Workflow size={22} />} title="No automatic reminders yet" />
         </Card>
       ) : (
-        rules.data.map((rule) => (
+        rules.data
+          // The Dental OS sends appointment confirmations and reminders, so that sequence is not offered here.
+          .filter((rule) => !(hostManaged && rule.leakType === "unconfirmed_appointment"))
+          .map((rule) => (
           <RuleCard
             key={rule.id}
             rule={rule}

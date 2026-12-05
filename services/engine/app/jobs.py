@@ -13,6 +13,7 @@ from app.ai.assist import AssistResult, run_ai_assist
 from app.ai.llm import GeminiLlm
 from app.attribution import AttributionResult, attribute_bookings
 from app.config import Settings
+from app.dental_os.sync import DentalOsSyncResult, sync_dental_os
 from app.detection.models import ClinicScanResult
 from app.detection.repository import list_clinic_ids
 from app.detection.scan import scan_clinic
@@ -29,6 +30,7 @@ Pool = ConnectionPool[Connection[dict[str, Any]]]
 @dataclass
 class ClinicCycle:
     clinic_id: UUID
+    dental_os: DentalOsSyncResult | None
     scan: ClinicScanResult
     attribution: AttributionResult
     plan: PlanResult
@@ -36,12 +38,14 @@ class ClinicCycle:
 
 
 def run_clinic_cycle(conn: Connection[dict[str, Any]], clinic_id: UUID, now: datetime) -> ClinicCycle:
-    # Order matters: a booking found by attribution closes its lead before any new reminder is planned.
+    # Order matters: the Dental OS copy comes first so the scan sees today's records, and a booking
+    # found by attribution closes its lead before any new reminder is planned.
+    dental_os = sync_dental_os(conn, clinic_id, now)
     scan = scan_clinic(conn, clinic_id, now)
     attribution = attribute_bookings(conn, clinic_id, now)
     plan = plan_clinic(conn, clinic_id, now)
     retention = apply_retention(conn, clinic_id, now)
-    return ClinicCycle(clinic_id=clinic_id, scan=scan, attribution=attribution, plan=plan, retention=retention)
+    return ClinicCycle(clinic_id=clinic_id, dental_os=dental_os, scan=scan, attribution=attribution, plan=plan, retention=retention)
 
 
 def run_detection_cycle(pool: Pool, now: datetime | None = None) -> list[ClinicCycle]:

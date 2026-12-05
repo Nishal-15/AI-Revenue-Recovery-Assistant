@@ -4,11 +4,13 @@ import { Button, Card, ErrorBanner, ListSkeleton } from "../../components/ui";
 import { useClinicSettings, useSaveClinicSettings } from "../../data/useAutomations";
 import type { ClinicSettings } from "../../domain/outreach";
 import { Switch } from "../../components/Switch";
+import { useRecoveryContext } from "../../data/context";
 import { AutomationsPage } from "../automations/AutomationsPage";
 import { ClinicDetails, TeamSection } from "./TeamAndClinic";
 
 export const SettingsPage = () => {
   const settings = useClinicSettings();
+  const { hostManaged } = useRecoveryContext();
   // Lives here, not in the form: saving refetches settings, which re-mounts the form.
   const [justSaved, setJustSaved] = useState(false);
 
@@ -20,7 +22,8 @@ export const SettingsPage = () => {
     <div className="mx-auto flex max-w-4xl flex-col gap-10">
       <div className="flex flex-col gap-4">
         <ClinicDetails />
-        <TeamSection />
+        {/* With the Dental OS, who can open this module follows the Dental OS staff list and roles. */}
+        {!hostManaged && <TeamSection />}
       </div>
       <SettingsForm
         key={JSON.stringify(settings.data)}

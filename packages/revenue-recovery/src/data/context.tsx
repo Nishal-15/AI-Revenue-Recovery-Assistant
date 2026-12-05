@@ -5,6 +5,11 @@ type RecoveryContextValue = {
   clinicId: string;
   currency: string;
   supabase: SupabaseClient;
+  /**
+   * The host (Dental OS) owns patients, appointments and the team, and sends appointment
+   * reminders itself. The module then hides the screens that would edit them.
+   */
+  hostManaged: boolean;
 };
 
 const RecoveryContext = createContext<RecoveryContextValue | null>(null);
