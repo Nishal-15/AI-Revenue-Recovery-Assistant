@@ -26,6 +26,16 @@ logger = logging.getLogger(__name__)
 
 Pool = ConnectionPool[Connection[dict[str, Any]]]
 
+# With the Dental OS, patients get messages from one system only: the Dental OS. A linked clinic
+# therefore plans and sends nothing here, and anything still waiting is cancelled (the database
+# refuses new outgoing messages for it too: migration 20261205000012).
+LINKED_SQL = "select dental_os_linked from recovery.clinics where id = %(clinic_id)s"
+CANCEL_QUEUED_SQL = """
+update recovery.outreach_messages
+   set status = 'cancelled', error = 'Patient messages are sent from the Dental OS'
+ where clinic_id = %(clinic_id)s and direction = 'outbound' and status in ('queued', 'awaiting_approval')
+"""
+
 
 @dataclass
 class ClinicCycle:
@@ -43,7 +53,15 @@ def run_clinic_cycle(conn: Connection[dict[str, Any]], clinic_id: UUID, now: dat
     dental_os = sync_dental_os(conn, clinic_id, now)
     scan = scan_clinic(conn, clinic_id, now)
     attribution = attribute_bookings(conn, clinic_id, now)
-    plan = plan_clinic(conn, clinic_id, now)
+    with conn.cursor() as cursor:
+        cursor.execute(LINKED_SQL, {"clinic_id": clinic_id})
+        row = cursor.fetchone()
+    if row and row["dental_os_linked"]:
+        with conn.transaction(), conn.cursor() as cursor:
+            cursor.execute(CANCEL_QUEUED_SQL, {"clinic_id": clinic_id})
+            plan = PlanResult(cancelled_stale=cursor.rowcount)
+    else:
+        plan = plan_clinic(conn, clinic_id, now)
     retention = apply_retention(conn, clinic_id, now)
     return ClinicCycle(clinic_id=clinic_id, dental_os=dental_os, scan=scan, attribution=attribution, plan=plan, retention=retention)
 

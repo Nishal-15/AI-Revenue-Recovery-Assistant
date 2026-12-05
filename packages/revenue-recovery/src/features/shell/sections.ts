@@ -15,8 +15,11 @@ export const SECTIONS = {
   settings: { label: "Settings", icon: Settings2 },
 } as const satisfies Record<SectionId, Section>;
 
-/** Sections the Dental OS covers itself: patients and appointments are managed there. */
-export const HOST_MANAGED_SECTIONS: readonly SectionId[] = ["patients", "appointments"];
+/**
+ * Sections the Dental OS covers itself: patients and appointments are managed there, and it sends
+ * every patient message (WhatsApp, SMS, email), so patients hear from one system only.
+ */
+export const HOST_MANAGED_SECTIONS: readonly SectionId[] = ["patients", "appointments", "messages"];
 
 export const visibleSections = (hostManaged: boolean): readonly SectionId[] =>
   hostManaged ? SECTION_IDS.filter((id) => !HOST_MANAGED_SECTIONS.includes(id)) : SECTION_IDS;

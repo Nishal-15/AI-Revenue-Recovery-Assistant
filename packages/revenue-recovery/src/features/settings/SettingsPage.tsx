@@ -32,13 +32,23 @@ export const SettingsPage = () => {
         onSaved={() => setJustSaved(true)}
         onEdit={() => setJustSaved(false)}
       />
-      <section aria-labelledby="rr-auto-reminders" className="flex flex-col gap-4">
-        <div>
-          <h2 id="rr-auto-reminders" className="text-2xl font-normal text-rr-on-canvas">Automatic reminders</h2>
-          <p className="text-rr-on-canvas-soft">The WhatsApp messages sent for you, and when they go out.</p>
-        </div>
-        <AutomationsPage />
-      </section>
+      {hostManaged ? (
+        <section aria-labelledby="rr-auto-reminders" className="flex flex-col gap-2">
+          <h2 id="rr-auto-reminders" className="text-2xl font-normal text-rr-on-canvas">Patient messages</h2>
+          <p className="text-rr-on-canvas-soft">
+            WhatsApp, SMS and email go out from the Dental OS (confirmations, reminders and follow-ups), so patients hear
+            from one place. Here you see who needs following up; call them, or message them from the Dental OS.
+          </p>
+        </section>
+      ) : (
+        <section aria-labelledby="rr-auto-reminders" className="flex flex-col gap-4">
+          <div>
+            <h2 id="rr-auto-reminders" className="text-2xl font-normal text-rr-on-canvas">Automatic reminders</h2>
+            <p className="text-rr-on-canvas-soft">The WhatsApp messages sent for you, and when they go out.</p>
+          </div>
+          <AutomationsPage />
+        </section>
+      )}
     </div>
   );
 };

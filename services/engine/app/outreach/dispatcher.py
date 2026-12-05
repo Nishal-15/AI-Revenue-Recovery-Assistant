@@ -47,6 +47,10 @@ DUE_SQL = """
 select id from recovery.outreach_messages
 where direction = 'outbound' and status = 'queued'
   and coalesce(scheduled_for, created_at) <= greatest(%(now)s::timestamptz, now())
+  -- The Dental OS sends patient messages for its linked clinic; nothing is sent from here for it.
+  and not exists (
+    select 1 from recovery.clinics c where c.id = outreach_messages.clinic_id and c.dental_os_linked
+  )
   and (%(clinic_id)s::uuid is null or clinic_id = %(clinic_id)s::uuid)
 order by coalesce(scheduled_for, created_at)
 limit %(limit)s

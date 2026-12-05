@@ -354,3 +354,50 @@ def test_staff_who_lose_access_in_the_dental_os_lose_it_here(conn: Conn) -> None
     assert result and result.staff_removed == 3
     left = {r["user_id"] for r in rows(conn, "select user_id from recovery.clinic_staff where clinic_id = %(c)s", c=os_.clinic_id)}
     assert left == {staff["admin"], manual}
+
+
+class _CountingSender:
+    """Stands in for WhatsApp: records anything the dispatcher tries to send."""
+
+    def __init__(self) -> None:
+        self.sent = 0
+
+    def send(self, message: Any) -> str:
+        self.sent += 1
+        return f"test.{uuid4().hex}"
+
+
+def test_a_linked_clinic_never_messages_patients_from_here(conn: Conn) -> None:
+    """With the Dental OS, patients get messages from one system only: the Dental OS."""
+    from app.outreach.dispatcher import dispatch_due
+
+    os_ = DentalOs(conn)
+    insert = """insert into recovery.outreach_messages (clinic_id, direction, contact_phone, body, status)
+                values (%(c)s, %(d)s, '+919800000001', 'Hi Asha', 'queued') returning id"""
+
+    # 1. Nothing can add an outgoing message for the linked clinic (the module, a script, anything).
+    with pytest.raises(psycopg.errors.RaiseException, match="sent from the Dental OS"):
+        execute(conn, insert, c=os_.clinic_id, d="outbound")
+
+    # 2. A message left waiting from before the link is never sent...
+    execute(conn, "alter table recovery.outreach_messages disable trigger outreach_messages_dental_os_guard")
+    try:
+        waiting = one(conn, insert, c=os_.clinic_id, d="outbound")
+    finally:
+        execute(conn, "alter table recovery.outreach_messages enable trigger outreach_messages_dental_os_guard")
+    assert waiting
+    sender = _CountingSender()
+    dispatch_due(conn, sender, NOW + timedelta(days=1), clinic_id=os_.clinic_id)  # type: ignore[arg-type]
+    assert sender.sent == 0
+
+    # 3. ...and the next cycle cancels it, without planning any automatic message.
+    run_clinic_cycle(conn, os_.clinic_id, NOW)
+    row = one(conn, "select status, error from recovery.outreach_messages where id = %(id)s", id=waiting["id"])
+    assert row and row["status"] == "cancelled" and "Dental OS" in row["error"]
+    planned = one(conn, """select count(*) as n from recovery.outreach_messages
+                           where clinic_id = %(c)s and direction = 'outbound' and status <> 'cancelled'""", c=os_.clinic_id)
+    assert planned and planned["n"] == 0
+
+    # 4. Replies from patients still come in.
+    reply = one(conn, insert.replace("'queued'", "'delivered'"), c=os_.clinic_id, d="inbound")
+    assert reply

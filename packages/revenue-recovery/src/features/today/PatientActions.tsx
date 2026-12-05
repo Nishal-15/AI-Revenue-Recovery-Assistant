@@ -2,6 +2,7 @@ import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { AlarmClock, Check, MessageCircle, Phone, RotateCcw, Send, X } from "lucide-react";
 import { TemplatePicker } from "../../components/TemplatePicker";
 import { Button, ButtonLink, ErrorBanner, cx } from "../../components/ui";
+import { useRecoveryContext } from "../../data/context";
 import { useSendMessage } from "../../data/useOutreach";
 import type { MessageTemplate } from "../../domain/outreach";
 import type { RecoveryItemPatch, WorklistItem } from "../../domain/types";
@@ -32,6 +33,8 @@ const isLater = (item: WorklistItem) =>
 
 export const PatientActions = ({ item, templates, onUpdate, size = "normal" }: PatientActionsProps) => {
   const [panel, setPanel] = useState<Panel>("none");
+  // Inside the Dental OS, patient messages are sent from the Dental OS: here staff call, then mark done.
+  const { hostManaged } = useRecoveryContext();
   const [messageSent, setMessageSent] = useState(false);
   const big = size === "large";
   const buttonSize = big ? "h-11 px-5 text-[15px]" : "";
@@ -56,16 +59,18 @@ export const PatientActions = ({ item, templates, onUpdate, size = "normal" }: P
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          className={buttonSize}
-          disabled={!phoneDigits}
-          title={phoneDigits ? undefined : "No phone number saved for this patient"}
-          aria-expanded={panel === "message"}
-          onClick={() => toggle("message")}
-        >
-          <MessageCircle size={big ? 18 : 15} />
-          Send WhatsApp
-        </Button>
+        {!hostManaged && (
+          <Button
+            className={buttonSize}
+            disabled={!phoneDigits}
+            title={phoneDigits ? undefined : "No phone number saved for this patient"}
+            aria-expanded={panel === "message"}
+            onClick={() => toggle("message")}
+          >
+            <MessageCircle size={big ? 18 : 15} />
+            Send WhatsApp
+          </Button>
+        )}
         {phoneDigits && (
           <ButtonLink variant="outline" className={buttonSize} href={`tel:+${phoneDigits}`}>
             <Phone size={big ? 18 : 15} />
@@ -82,7 +87,7 @@ export const PatientActions = ({ item, templates, onUpdate, size = "normal" }: P
         </p>
       )}
 
-      {panel === "message" && (
+      {panel === "message" && !hostManaged && (
         <MessagePanel
           item={item}
           phone={item.contactPhone ?? ""}
