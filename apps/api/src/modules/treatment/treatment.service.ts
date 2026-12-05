@@ -3,7 +3,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { computeInvoice, doctorName, prescriptionSchema, treatmentPlanSchema } from '@aesthetiq/shared';
 import type { TreatmentItemStatus } from '@prisma/client';
 import type { z } from 'zod';
-import { assertPatientAccess } from '../../common/access';
+import { PatientAccessService } from '../../common/patient-access';
 import type { AuthUser } from '../../common/auth-user';
 import { env } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -26,6 +26,7 @@ export class TreatmentService {
     private readonly pdf: PdfService,
     private readonly files: FilesService,
     private readonly events: EventEmitter2,
+    private readonly access: PatientAccessService,
   ) {}
 
   private resolveDoctor(actor: AuthUser, doctorId?: string): string {
@@ -72,8 +73,8 @@ export class TreatmentService {
     });
   }
 
-  listPlans(patientId: string, actor: AuthUser) {
-    assertPatientAccess(actor, patientId);
+  async listPlans(patientId: string, actor: AuthUser) {
+    await this.access.assert(actor, patientId);
     return this.prisma.treatmentPlan.findMany({
       where: { patientId, ...(actor.role === 'PATIENT' ? { status: { not: 'DRAFT' } } : {}) },
       orderBy: { createdAt: 'desc' },
@@ -91,7 +92,7 @@ export class TreatmentService {
   async accept(id: string, signature: string, actor: AuthUser) {
     const plan = await this.prisma.treatmentPlan.findUnique({ where: { id } });
     if (!plan) throw new NotFoundException();
-    assertPatientAccess(actor, plan.patientId);
+    await this.access.assert(actor, plan.patientId);
     if (plan.status !== 'PROPOSED') throw new ConflictException('This plan is not awaiting acceptance');
     return this.prisma.treatmentPlan.update({
       where: { id },
@@ -102,7 +103,7 @@ export class TreatmentService {
 
   async decline(id: string, actor: AuthUser) {
     const plan = await this.prisma.treatmentPlan.findUniqueOrThrow({ where: { id } });
-    assertPatientAccess(actor, plan.patientId);
+    await this.access.assert(actor, plan.patientId);
     return this.prisma.treatmentPlan.update({ where: { id }, data: { status: 'DECLINED' } });
   }
 
@@ -149,8 +150,8 @@ export class TreatmentService {
     return updated;
   }
 
-  listPrescriptions(patientId: string, actor: AuthUser) {
-    assertPatientAccess(actor, patientId);
+  async listPrescriptions(patientId: string, actor: AuthUser) {
+    await this.access.assert(actor, patientId);
     return this.prisma.prescription.findMany({
       where: { patientId },
       orderBy: { issuedAt: 'desc' },

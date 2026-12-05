@@ -7,6 +7,8 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { Sentry } from '../instrument';
+import { redact } from './redact';
 import type { Request, Response } from 'express';
 
 /**
@@ -43,10 +45,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
     }
 
     if (status >= 500) {
-      this.logger.error(
-        `${req.method} ${req.path} ${status} rid=${requestId}`,
-        exception instanceof Error ? exception.stack : String(exception),
-      );
+      // Logs and Sentry get the request id and a redacted stack: never PHI, tokens or keys.
+      this.logger.error(`${req.method} ${req.route?.path ?? 'unknown-route'} ${status} rid=${requestId}`, redact(exception instanceof Error ? (exception.stack ?? exception.message) : String(exception)));
+      Sentry.withScope((scope) => {
+        scope.setTag('request_id', requestId ?? 'none');
+        scope.setTag('route', `${req.method} ${req.route?.path ?? 'unknown'}`);
+        const user = (req as Request & { user?: { id: string; role: string } }).user;
+        if (user) scope.setUser({ id: user.id }).setTag('role', user.role);
+        Sentry.captureException(exception);
+      });
     }
     res.status(status).json({ statusCode: status, requestId, ...body });
   }

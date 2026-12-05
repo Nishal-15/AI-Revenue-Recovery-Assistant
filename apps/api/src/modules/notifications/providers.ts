@@ -130,6 +130,9 @@ export class EmailProvider {
     const text = tpl.text(data);
     if (e.NOTIFICATIONS_DRY_RUN || e.EMAIL_PROVIDER === 'console') {
       this.logger.log(`[dry-run] "${subject}" → ${mask(to)}`);
+      // Development only (production refuses console/dry-run email): show the link the email would carry,
+      // so password resets and staff invites can be completed without an email service.
+      if (e.NODE_ENV !== 'production' && typeof data.link === 'string') this.logger.warn(`[DEV ONLY — email not sent] Link in that email: ${data.link}`);
       return { provider: 'console', skipped: true };
     }
     const html = renderEmailHtml(subject, text);

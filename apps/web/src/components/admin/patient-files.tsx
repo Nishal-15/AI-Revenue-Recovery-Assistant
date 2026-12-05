@@ -4,6 +4,7 @@ import { can, FILE_KIND_LABELS, UPLOADABLE_FILE_KINDS } from '@aesthetiq/shared'
 import { useQueryClient } from '@tanstack/react-query';
 import { Archive, Download, Eye, FileText } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { DeleteUploadButton } from '@/components/admin/file-uploader';
 import { Button } from '@/components/ui/button';
 import { Badge, EmptyState, Skeleton, Textarea } from '@/components/ui/primitives';
 import { Dialog, DialogContent } from '@/components/ui/radix';
@@ -86,7 +87,8 @@ export function PatientFiles({ patientId }: { patientId: string }) {
             <Button size="sm" variant="ghost" onClick={() => void download(f)} aria-label={`Download ${f.fileName}`}>
               <Download />
             </Button>
-            {canArchive && !f.archivedAt && (
+            {f.canDelete && <DeleteUploadButton fileId={f.id} fileName={f.fileName} />}
+            {canArchive && !f.archivedAt && !f.canDelete && (
               <Button size="sm" variant="ghost" onClick={() => setArchiving(f)} aria-label={`Archive ${f.fileName}`} title="Archive">
                 <Archive />
               </Button>

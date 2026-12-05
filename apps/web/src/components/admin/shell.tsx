@@ -1,12 +1,12 @@
 'use client';
 
 import { can, ROLE_LABELS, type Permission } from '@aesthetiq/shared';
-import { Bell, CalendarCheck, CalendarClock, CalendarDays, ClipboardList, Inbox, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Receipt, ScrollText, Search, Settings2, Sofa, Upload, UserCog, Users, X } from 'lucide-react';
+import { Bell, CalendarCheck, CalendarClock, CalendarDays, ClipboardList, HandCoins, Inbox, LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, PhoneCall, QrCode, Receipt, ScrollText, Search, Settings2, Sofa, Upload, UserCog, Users, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Monogram } from '@/components/site/brand';
-import { Skeleton } from '@/components/ui/primitives';
+import { EmptyState, Skeleton } from '@/components/ui/primitives';
 import { api } from '@/lib/api/client';
 import { useRequireSession } from '@/lib/api/hooks';
 import { NotificationBell } from '@/components/notifications/notification-center';
@@ -23,10 +23,13 @@ const ADMIN_NAV: NavItem[] = [
   { href: '/admin/requests', label: 'Visit requests', Icon: Inbox, perm: 'appointment:read' },
   { href: '/admin/reviews', label: 'Reviews', Icon: CalendarCheck, perm: 'review:read' },
   { href: '/admin/schedule', label: 'Schedule & AI', Icon: CalendarDays, perm: 'appointment:read' },
+  { href: '/admin/voice-agent', label: 'Voice agent', Icon: PhoneCall, perm: 'appointment:create' },
   { href: '/admin/waiting-room', label: 'Waiting room', Icon: Sofa, perm: 'waiting-room:manage' },
   { href: '/admin/patients', label: 'Patients', Icon: Users, perm: 'patient:search' },
   { href: '/admin/files', label: 'Upload files', Icon: Upload, perm: 'file:upload' },
+  { href: '/admin/portal-qr', label: 'Portal QR code', Icon: QrCode, perm: 'patient:create' },
   { href: '/admin/billing', label: 'Billing', Icon: Receipt, perm: 'billing:read' },
+  { href: '/admin/revenue-recovery', label: 'Revenue recovery', Icon: HandCoins, perm: 'recovery:use' },
   { href: '/admin/marketing', label: 'Marketing & leads', Icon: Megaphone, perm: 'marketing:ai' },
   { href: '/admin/communications', label: 'Communications', Icon: MessageSquare, perm: 'notification:send' },
   { href: '/admin/staff', label: 'Staff', Icon: UserCog, perm: 'user:manage' },
@@ -53,8 +56,12 @@ const NURSE_NAV: NavItem[] = [
   { href: '/nurse/notifications', label: 'Notifications', Icon: Bell },
 ];
 
+/** Reception (front desk): the office pages a receptionist uses, under /reception. */
+const RECEPTION_NAV: NavItem[] = ADMIN_NAV.map((n) => ({ ...n, href: n.href.replace(/^\/admin/, '/reception') }));
+
 const AREAS = {
   admin: { nav: ADMIN_NAV, home: '/admin', label: 'Dental OS', search: '/admin/patients' },
+  reception: { nav: RECEPTION_NAV, home: '/reception', label: 'Reception', search: '/reception/patients' },
   doctor: { nav: DOCTOR_NAV, home: '/doctor', label: 'Doctor', search: '/doctor/patients' },
   nurse: { nav: NURSE_NAV, home: '/nurse', label: 'Nurse', search: null },
 } as const;
@@ -84,6 +91,13 @@ export function StaffShell({ children, area }: { children: ReactNode; area: Staf
   }
 
   const items = cfg.nav.filter((n) => !n.perm || can(user.role, n.perm));
+  // The page being opened belongs to the most specific menu entry; if the role can't use that entry,
+  // the page isn't shown even when its address is typed in (the API refuses its data regardless).
+  const section = cfg.nav
+    .filter((n) => n.href !== cfg.home && (pathname === n.href || pathname.startsWith(`${n.href}/`)))
+    .sort((a, b) => b.href.length - a.href.length)[0];
+  const blocked = !!section?.perm && !can(user.role, section.perm);
+  const areaLabel = cfg.label;
   const logout = async () => {
     await api.post('/auth/logout').catch(() => undefined);
     useAuth.getState().clear();
@@ -102,7 +116,7 @@ export function StaffShell({ children, area }: { children: ReactNode; area: Staf
           <Monogram onDark />
           <div className="leading-tight">
             <p className="font-display text-xl">äesthetiq</p>
-            <p className="text-[0.6rem] tracking-[0.3em] text-champagne-300 uppercase">{cfg.label === 'Dental OS' ? 'Dental OS' : `Dental OS · ${cfg.label}`}</p>
+            <p className="text-[0.6rem] tracking-[0.3em] text-champagne-300 uppercase">{areaLabel === 'Dental OS' ? 'Dental OS' : `Dental OS · ${areaLabel}`}</p>
           </div>
           <button type="button" className="ml-auto lg:hidden" onClick={() => setOpen(false)} aria-label="Close navigation">
             <X className="size-5" />
@@ -162,7 +176,19 @@ export function StaffShell({ children, area }: { children: ReactNode; area: Staf
           </div>
         </header>
         <main id="main" className="px-4 py-8 sm:px-8">
-          {children}
+          {blocked ? (
+            <EmptyState
+              title="Not available for your role"
+              description={`This page isn’t part of the ${ROLE_LABELS[user.role]} workspace.`}
+              action={
+                <Link href={cfg.home} className="text-sm font-semibold text-champagne-700">
+                  Back to the dashboard
+                </Link>
+              }
+            />
+          ) : (
+            children
+          )}
         </main>
       </div>
       {open && <div className="fixed inset-0 z-30 bg-ink-950/40 lg:hidden" onClick={() => setOpen(false)} aria-hidden />}

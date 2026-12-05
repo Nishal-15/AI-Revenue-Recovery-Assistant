@@ -3,10 +3,11 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ScheduleModule } from '@nestjs/schedule';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 import type Redis from 'ioredis';
-import { JwtAuthGuard, PermissionsGuard } from './common/guards';
+import { AppThrottlerGuard, JwtAuthGuard, PermissionsGuard } from './common/guards';
+import { PatientAccessModule, PatientScopeGuard } from './common/patient-access';
 import { redisEnabled } from './config/env';
 import { bullConnection } from './config/redis-connection';
 import { JobsService } from './jobs/jobs.service';
@@ -27,6 +28,7 @@ import { HealthModule } from './modules/health/health.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PatientsModule } from './modules/patients/patients.module';
 import { PortalModule } from './modules/portal/portal.module';
+import { RecoveryModule } from './modules/recovery/recovery.module';
 import { ReviewsModule } from './modules/reviews/reviews.module';
 import { VisitRequestsModule } from './modules/visit-requests/visit-requests.module';
 import { SchedulingModule } from './modules/scheduling/scheduling.module';
@@ -47,13 +49,18 @@ import { REDIS, RedisModule } from './redis/redis.module';
     ThrottlerModule.forRootAsync({
       inject: [REDIS],
       useFactory: (redis: Redis) => ({
-        // Global default: 120 req/min per IP; sensitive routes override with @Throttle.
-        throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
+        // Global defaults per user (or per IP when signed out): 120 requests a minute and 3,000 an hour.
+        // Sensitive routes (sign-in, codes, booking, search, uploads, downloads, AI) set tighter @Throttle limits.
+        throttlers: [
+          { name: 'default', ttl: 60_000, limit: 120 },
+          { name: 'burst', ttl: 3_600_000, limit: 3_000 },
+        ],
         storage: redisEnabled() ? new ThrottlerStorageRedisService(redis) : undefined,
       }),
     }),
     // cross-cutting
     AuditModule,
+    PatientAccessModule,
     NotificationsModule,
     DocumentsModule,
     FilesModule,
@@ -72,14 +79,17 @@ import { REDIS, RedisModule } from './redis/redis.module';
     VisitRequestsModule,
     ReviewsModule,
     SettingsModule,
+    RecoveryModule,
     CmsModule,
     HealthModule,
   ],
   providers: [
-    // Order matters: rate-limit → authenticate → authorise.
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Order matters: authenticate → rate-limit (per verified user, else per IP) → authorise.
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: AppThrottlerGuard },
     { provide: APP_GUARD, useClass: PermissionsGuard },
+    // object level: patients reach only their own records, doctors only patients assigned to them
+    { provide: APP_GUARD, useClass: PatientScopeGuard },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
     // Without a separate worker (no Redis), retention / EMI / model jobs run in the API process.
     // Scheduled jobs run here only without Redis; with Redis they run in the worker process.

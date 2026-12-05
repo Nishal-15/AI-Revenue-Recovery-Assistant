@@ -6,6 +6,24 @@ import { env, redisEnabled } from '../config/env';
 export const REDIS = Symbol('REDIS');
 
 /**
+ * Webhook replay protection. Signatures prove a call came from the provider; this proves each
+ * delivery is acted on once. The provider's own event/message id is remembered (SET NX) for longer
+ * than the provider retries, so a captured and re-sent request, or a provider retry, changes nothing
+ * the second time.
+ */
+@Injectable()
+export class WebhookReplayGuard {
+  constructor(@Inject(REDIS) private readonly redis: Redis) {}
+
+  /** True the first time `source:id` is seen within `ttlSeconds`; false for any repeat. */
+  async firstDelivery(source: string, id: string, ttlSeconds = 7 * 86_400): Promise<boolean> {
+    if (!id) return true; // nothing to key on: the handler's own idempotency applies
+    const fresh = await this.redis.set(`webhook:${source}:${id.slice(0, 200)}`, '1', 'EX', ttlSeconds, 'NX');
+    return fresh === 'OK';
+  }
+}
+
+/**
  * Short distributed locks (SET NX PX) — used to serialise booking writes for a
  * doctor/day so two patients racing for the same slot can't both pass the
  * availability check. Postgres' exclusion constraint is the final backstop.
@@ -61,8 +79,9 @@ class RedisLifecycle implements OnModuleDestroy {
       },
     },
     LockService,
+    WebhookReplayGuard,
     RedisLifecycle,
   ],
-  exports: [REDIS, LockService],
+  exports: [REDIS, LockService, WebhookReplayGuard],
 })
 export class RedisModule {}

@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState, Skeleton } from '@/components/ui/primitives';
 import { api, API_BASE } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/hooks';
+import { areaBaseOf, inArea } from '@/lib/area';
 import { isDemo } from '@/lib/site-config';
 import { cn, fmtDateTime } from '@/lib/utils';
 import { useAuth } from '@/stores/auth-store';
@@ -140,7 +141,7 @@ export function NotificationBell({ tone = 'light', allHref }: { tone?: 'light' |
                 </>
               );
               return i.link ? (
-                <Link key={i.id} href={i.link} onClick={() => void openItem(i)} className="flex gap-2 rounded-xl p-2.5 hover:bg-porcelain-100">
+                <Link key={i.id} href={inArea(i.link, areaBaseOf(window.location.pathname))} onClick={() => void openItem(i)} className="flex gap-2 rounded-xl p-2.5 hover:bg-porcelain-100">
                   {inner}
                 </Link>
               ) : (
@@ -206,7 +207,7 @@ export function NotificationsPage({ title = 'Notifications' }: { title?: string 
             </div>
             {i.link && (
               <Button asChild size="sm" variant="ghost">
-                <Link href={i.link}>Open</Link>
+                <Link href={inArea(i.link, areaBaseOf(window.location.pathname))}>Open</Link>
               </Button>
             )}
           </li>

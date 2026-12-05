@@ -8,8 +8,9 @@ import {
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
-import { mfaRequiredFor, normalizePhone, ROLE_PERMISSIONS, type RegisterPatientInput, type Role } from '@aesthetiq/shared';
+import { mfaRequiredFor, normalizePhone, ROLE_PERMISSIONS, type GoogleRegisterInput, type RegisterPatientInput, type Role } from '@aesthetiq/shared';
 import * as argon2 from 'argon2';
+import { OAuth2Client } from 'google-auth-library';
 import type Redis from 'ioredis';
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { AuthUser, RequestMeta } from '../../common/auth-user';
@@ -144,12 +145,66 @@ export class AuthService {
       await this.prisma.user.update({ where: { id: user.id }, data: { passwordHash: await this.hashPassword(password) } });
     }
 
+    return this.afterFirstFactor(user, meta, 'password');
+  }
+
+  /**
+   * After the first factor (password or Google): administrators get the emailed one-time code (the
+   * second factor); receptionists, doctors and patients are signed in (mfaRequiredFor).
+   */
+  private async afterFirstFactor(user: { id: string; role: Role; email: string; firstName: string; phone: string | null }, meta: RequestMeta, method: 'password' | 'google') {
     if (mfaRequiredFor(user.role)) {
-      // Staff: second step is a one-time code sent to their email (and phone, when SMS is configured).
+      // Administrators: second step is a one-time code sent to their email (and phone, when SMS is configured).
       return this.startOtp(user, meta);
     }
-    await this.audit.record({ actorId: user.id, actorRole: user.role, action: 'auth.login', ip: meta.ip, userAgent: meta.userAgent });
+    await this.audit.record({ actorId: user.id, actorRole: user.role, action: 'auth.login', metadata: { method }, ip: meta.ip, userAgent: meta.userAgent });
     return this.issue(user.id, meta, true);
+  }
+
+  private googleClient?: OAuth2Client;
+
+  /**
+   * "Sign in with Google" — first factor instead of the password, for an EXISTING account only
+   * (it never creates one). Google's ID token is verified here: signature, audience (our client id),
+   * issuer, expiry, and a verified email address. The account is matched on that email. Lockouts and
+   * account status apply exactly as for a password; administrators still need the emailed code afterwards.
+   */
+  /**
+   * Verifies a Google Identity Services ID token: signature, audience (our client id), issuer, expiry
+   * and a verified email address. Returns the (lower-cased) email and the names Google holds.
+   */
+  private async verifyGoogle(credential: string, meta: RequestMeta) {
+    const clientId = env().GOOGLE_CLIENT_ID;
+    if (!clientId) throw new HttpException({ code: 'GOOGLE_NOT_CONFIGURED', message: 'Google sign-in isn’t set up for this clinic.' }, HttpStatus.SERVICE_UNAVAILABLE);
+    this.googleClient ??= new OAuth2Client(clientId);
+    try {
+      const ticket = await this.googleClient.verifyIdToken({ idToken: credential, audience: clientId });
+      const p = ticket.getPayload();
+      if (p?.email && p.email_verified && (p.iss === 'accounts.google.com' || p.iss === 'https://accounts.google.com')) {
+        return { email: p.email.toLowerCase(), givenName: p.given_name, familyName: p.family_name };
+      }
+    } catch {
+      // fall through
+    }
+    await this.audit.record({ action: 'auth.login.failed', metadata: { method: 'google', reason: 'invalid_google_token' }, ip: meta.ip, userAgent: meta.userAgent });
+    throw new UnauthorizedException('Google sign-in didn’t work. Please try again.');
+  }
+
+  async loginWithGoogle(credential: string, meta: RequestMeta) {
+    const { email } = await this.verifyGoogle(credential, meta);
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      await this.audit.record({ action: 'auth.login.failed', metadata: { method: 'google', reason: 'no_account' }, ip: meta.ip, userAgent: meta.userAgent });
+      throw new HttpException(
+        { code: 'GOOGLE_NO_ACCOUNT', message: 'No account uses this Google address. New patients can create one with “Sign up with Google”; staff, ask the clinic to invite this address.' },
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      throw new HttpException({ code: 'ACCOUNT_LOCKED', message: `Too many attempts. Try again after ${LOCK_MINUTES} minutes or ask the clinic to unlock your account.` }, HttpStatus.LOCKED);
+    }
+    if (user.status !== 'ACTIVE') throw new ForbiddenException('This account is not active. Contact the clinic.');
+    return this.afterFirstFactor(user, meta, 'google');
   }
 
   // ── One-time sign-in codes ───────────────────────────────────────────────
@@ -243,6 +298,23 @@ export class AuthService {
     if (user.status !== 'ACTIVE') throw new ForbiddenException('This account is not active. Contact the clinic.');
     await this.audit.record({ actorId: user.id, actorRole: user.role, action: 'auth.login', metadata: { otp: true }, ip: meta.ip, userAgent: meta.userAgent });
     return this.issue(user.id, meta, true);
+  }
+
+  /**
+   * "Sign up with Google": a new patient account whose email is the one Google verified. If that
+   * email already belongs to a patient, they are simply signed in; staff accounts are pointed to the
+   * staff sign-in. The account gets an unusable random password: the patient signs in with Google
+   * (or sets a password later with "Forgot password?").
+   */
+  async registerPatientWithGoogle(input: GoogleRegisterInput, meta: RequestMeta) {
+    const { email } = await this.verifyGoogle(input.credential, meta);
+    const existing = await this.prisma.user.findUnique({ where: { email }, select: { role: true } });
+    if (existing) {
+      if (existing.role !== 'PATIENT') throw new ConflictException('This Google address belongs to a staff account. Please sign in on the staff sign-in page.');
+      return this.loginWithGoogle(input.credential, meta);
+    }
+    const { credential: _credential, ...details } = input;
+    return this.registerPatient({ ...details, email, password: `${randomBytes(24).toString('base64url')}Aa1` }, meta);
   }
 
   async registerPatient(input: RegisterPatientInput, meta: RequestMeta): Promise<SessionResult> {

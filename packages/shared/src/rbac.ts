@@ -12,6 +12,15 @@ export type Role = (typeof ROLES)[number];
 
 export const STAFF_ROLES: readonly Role[] = ['SUPER_ADMIN', 'CLINIC_ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'FINANCE'];
 
+/**
+ * The roles this clinic uses for new staff and role changes. Clinic Admin, Nurse and Finance are no
+ * longer offered; they stay in ROLES / STAFF_ROLES only so any existing account keeps working (and
+ * keeps its sign-in code) until a Super Admin deactivates it or moves it to one of these roles.
+ */
+export const ASSIGNABLE_STAFF_ROLES = ['SUPER_ADMIN', 'DOCTOR', 'RECEPTIONIST'] as const satisfies readonly Role[];
+export type AssignableStaffRole = (typeof ASSIGNABLE_STAFF_ROLES)[number];
+export const isAssignableStaffRole = (role: Role): role is AssignableStaffRole => (ASSIGNABLE_STAFF_ROLES as readonly Role[]).includes(role);
+
 /** Administrator roles may only be granted or changed by a Super Admin. */
 export const ADMIN_ROLES: readonly Role[] = ['SUPER_ADMIN', 'CLINIC_ADMIN'];
 
@@ -61,9 +70,13 @@ export const PERMISSIONS = [
   // Billing
   'billing:read',
   'billing:write',
+  /** Create and issue GST invoices (front desk included). Voiding, refunds and EMI stay with billing:write / refund:issue. */
+  'invoice:create',
   'payment:record',
   'refund:issue',
   'finance:report',
+  /** Revenue Recovery: missed enquiries, patients who haven't returned, overdue follow-ups (Super Admin, Doctor, Receptionist). */
+  'recovery:use',
   // Administration
   'user:manage',
   'service:manage',
@@ -94,9 +107,16 @@ const RECEPTIONIST: Permission[] = [
   'appointment:check-in',
   'waiting-room:manage',
   'billing:read',
+  'invoice:create',
   'payment:record',
-  'notification:send',
+  // No Communications (message log / resend): Super Admin only (clinic decision).
   'patient:identify',
+  // Front desk can add documents (scanned forms, reports patients bring in) but, like nurses, not open them.
+  'file:upload',
+  // ...and schedules follow-up reviews (the Nurse role is no longer offered).
+  'review:read',
+  'review:manage',
+  // No Revenue Recovery: Super Admin and Doctors only (clinic decision).
 ];
 
 /**
@@ -133,6 +153,7 @@ const DOCTOR: Permission[] = [
   'review:read',
   'review:manage',
   'billing:read',
+  // No Revenue Recovery: Super Admin only (clinic decision).
 ];
 
 const FINANCE: Permission[] = [
@@ -140,6 +161,7 @@ const FINANCE: Permission[] = [
   'patient:search',
   'billing:read',
   'billing:write',
+  'invoice:create',
   'payment:record',
   'refund:issue',
   'finance:report',
@@ -156,8 +178,10 @@ const PATIENT: Permission[] = ['self:read', 'self:book'];
  */
 const FILE_PERMISSIONS: readonly Permission[] = ['file:upload', 'file:read', 'document:release', 'patient:lookup'];
 
-/** Clinic Admin runs the clinic: everything except platform-level settings, patient files and clinical phone lookup. */
-const CLINIC_ADMIN: Permission[] = PERMISSIONS.filter((p) => !p.startsWith('self:') && p !== 'settings:manage' && !FILE_PERMISSIONS.includes(p));
+/** Clinic Admin runs the clinic: everything except platform-level settings, patient files, clinical phone lookup and Revenue Recovery. */
+const CLINIC_ADMIN: Permission[] = PERMISSIONS.filter(
+  (p) => !p.startsWith('self:') && p !== 'settings:manage' && p !== 'recovery:use' && !FILE_PERMISSIONS.includes(p),
+);
 
 export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
   SUPER_ADMIN: new Set(PERMISSIONS.filter((p) => !p.startsWith('self:'))),
@@ -188,17 +212,22 @@ export function isStaff(role: Role): boolean {
 }
 
 /** Staff sign in with password + a one-time code sent to them (email / SMS); tokens without it are refused. */
+/**
+ * Emailed sign-in code (second factor): administrators only, as the clinic decided. Receptionists,
+ * doctors and patients sign in with their password (or Google). Keep strong, unique passwords.
+ */
 export function mfaRequiredFor(role: Role): boolean {
-  return isStaff(role);
+  return role === 'SUPER_ADMIN' || role === 'CLINIC_ADMIN';
 }
 
 /** Which interface a role signs in to. The API enforces permissions; this only routes people. */
-export type Portal = 'admin' | 'doctor' | 'nurse' | 'patient';
+export type Portal = 'admin' | 'reception' | 'doctor' | 'nurse' | 'patient';
 export function portalFor(role: Role): Portal {
   if (role === 'PATIENT') return 'patient';
   if (role === 'DOCTOR') return 'doctor';
+  if (role === 'RECEPTIONIST') return 'reception';
   if (role === 'NURSE') return 'nurse';
   return 'admin';
 }
 /** Home path of each portal in the web app. */
-export const PORTAL_HOME: Record<Portal, string> = { admin: '/admin', doctor: '/doctor', nurse: '/nurse', patient: '/portal' };
+export const PORTAL_HOME: Record<Portal, string> = { admin: '/admin', reception: '/reception', doctor: '/doctor', nurse: '/nurse', patient: '/portal' };

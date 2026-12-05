@@ -25,7 +25,7 @@ import { env } from '../../config/env';
 import { Audit, Public, RequirePermissions } from '../../common/decorators';
 import { ZodPipe } from '../../common/zod.pipe';
 import { PrismaService } from '../../prisma/prisma.service';
-import { REDIS } from '../../redis/redis.module';
+import { REDIS, WebhookReplayGuard } from '../../redis/redis.module';
 import { ADMIN_EVENTS_CHANNEL } from './notifications.constants';
 import { NotificationsService, type AdminEvent } from './notifications.service';
 
@@ -79,6 +79,7 @@ export class WhatsAppWebhookController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly replay: WebhookReplayGuard,
   ) {}
 
   @Get()
@@ -108,6 +109,8 @@ export class WhatsAppWebhookController {
         for (const s of change.value?.statuses ?? []) {
           const status = s.status === 'delivered' ? 'DELIVERED' : s.status === 'read' ? 'READ' : s.status === 'failed' ? 'FAILED' : null;
           if (!status) continue;
+          // Each status of a message is applied once, however often Meta (or anyone replaying it) sends it.
+          if (!(await this.replay.firstDelivery('whatsapp-status', `${s.id}:${s.status}`))) continue;
           await this.prisma.notification.updateMany({
             where: { providerMessageId: s.id },
             data: {
@@ -120,6 +123,7 @@ export class WhatsAppWebhookController {
         for (const m of change.value?.messages ?? []) {
           const payload = m.button?.payload ?? m.interactive?.button_reply?.id;
           if (!payload) continue;
+          if (!(await this.replay.firstDelivery('whatsapp-message', m.id ?? ''))) continue;
           const [action, appointmentId] = payload.split(':');
           if (action === 'CONFIRM' && appointmentId) {
             await this.prisma.appointment.updateMany({
@@ -145,7 +149,7 @@ interface WhatsAppWebhook {
     changes?: {
       value?: {
         statuses?: { id: string; status: string; timestamp: string; errors?: { title: string }[] }[];
-        messages?: { from: string; button?: { payload: string }; interactive?: { button_reply?: { id: string } } }[];
+        messages?: { id?: string; from: string; button?: { payload: string }; interactive?: { button_reply?: { id: string } } }[];
       };
     }[];
   }[];

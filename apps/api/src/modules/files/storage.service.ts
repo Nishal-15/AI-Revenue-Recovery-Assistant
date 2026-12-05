@@ -10,6 +10,7 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:cr
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { encryptionKeys } from '../../common/field-encryption';
 import { env } from '../../config/env';
 
 /**
@@ -42,8 +43,8 @@ export class StorageService {
   }
 
   // ── local driver ─────────────────────────────────────────────────────────
-  private fileKey(): Buffer {
-    return Buffer.from(hkdfSync('sha256', Buffer.from(env().FIELD_ENCRYPTION_KEY, 'base64'), Buffer.alloc(0), 'aesthetiq-medical-files-v1', 32));
+  private fileKey(master: Buffer = encryptionKeys()[0]!): Buffer {
+    return Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), 'aesthetiq-medical-files-v1', 32));
   }
   private localPath(key: string) {
     const p = path.resolve(this.dir, key);
@@ -57,11 +58,23 @@ export class StorageService {
     const ct = Buffer.concat([c.update(body), c.final()]);
     return Buffer.concat([Buffer.from('AQF1'), iv, c.getAuthTag(), ct]);
   }
-  private decrypt(blob: Buffer) {
+  /** Tries the current key, then the previous one (key rotation). Also says which key worked. */
+  private decryptWithKey(blob: Buffer): { body: Buffer; current: boolean } {
     if (blob.subarray(0, 4).toString() !== 'AQF1') throw new Error('Unknown file format');
-    const d = createDecipheriv('aes-256-gcm', this.fileKey(), blob.subarray(4, 16));
-    d.setAuthTag(blob.subarray(16, 32));
-    return Buffer.concat([d.update(blob.subarray(32)), d.final()]);
+    let lastError: unknown;
+    for (const [i, master] of encryptionKeys().entries()) {
+      try {
+        const d = createDecipheriv('aes-256-gcm', this.fileKey(master), blob.subarray(4, 16));
+        d.setAuthTag(blob.subarray(16, 32));
+        return { body: Buffer.concat([d.update(blob.subarray(32)), d.final()]), current: i === 0 };
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('Could not decrypt the file');
+  }
+  private decrypt(blob: Buffer) {
+    return this.decryptWithKey(blob).body;
   }
 
   // ── shared API ──────────────────────────────────────────────────────────
@@ -82,6 +95,28 @@ export class StorageService {
     const chunks: Buffer[] = [];
     for await (const chunk of out.Body as Readable) chunks.push(Buffer.from(chunk as Buffer));
     return this.decrypt(Buffer.concat(chunks));
+  }
+
+  /**
+   * Key rotation: if the stored file was encrypted with FIELD_ENCRYPTION_KEY_PREVIOUS, re-encrypt it
+   * with the current key in place. Returns true when it was rewritten.
+   */
+  async reencrypt(key: string): Promise<boolean> {
+    let blob: Buffer;
+    let contentType = 'application/octet-stream';
+    if (this.driver === 'local') {
+      blob = await readFile(this.localPath(key));
+    } else {
+      const out = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      contentType = out.Metadata?.['original-type'] ?? contentType;
+      const chunks: Buffer[] = [];
+      for await (const chunk of out.Body as Readable) chunks.push(Buffer.from(chunk as Buffer));
+      blob = Buffer.concat(chunks);
+    }
+    const { body, current } = this.decryptWithKey(blob);
+    if (current) return false;
+    await this.put(key, body, contentType);
+    return true;
   }
 
   async stream(key: string): Promise<Readable> {

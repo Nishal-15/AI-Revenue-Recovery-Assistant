@@ -24,7 +24,7 @@ It needs `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` and `E2E_OTP_LOG`; see `apps/ap
 - [ ] **Visit requests**: confirm a time, offer alternatives, decline.
 - [ ] **Communications**: statuses show honestly. Without providers, messages are "Skipped".
 - [ ] **Clinic settings**: change the reminder hours or the summary time and save; the change appears in the **Audit log**.
-- [ ] **Staff**: invite a Doctor and a Nurse; a Clinic Admin can't create a Super Admin; nobody can change their own role.
+- [ ] **Staff**: the role list offers only Super Admin, Doctor and Receptionist; invite a Doctor and a Receptionist; nobody can change their own role.
 
 ## Doctor
 
@@ -35,13 +35,14 @@ It needs `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` and `E2E_OTP_LOG`; see `apps/ap
 - [ ] The bell shows new requests, confirmations, reminders, nurse uploads, reviews assigned to you and the daily summary.
 - [ ] **Reviews**: your reviews plus unassigned ones; you can't change another doctor's review.
 
-## Nurse
+## Receptionist
 
-- [ ] The only pages are **Upload documents**, **Reviews** and **Notifications**.
-- [ ] **Reviews**: schedule a review and assign a doctor. Patient details show name, Patient ID and birth year only.
-- [ ] Search shows only name, Patient ID, birth year and the last 4 phone digits.
-- [ ] Upload several files across categories. A tick appears only after the server has stored them. A double click doesn't create two records.
-- [ ] "Your uploads for this patient" lists metadata only. There's no View or Download anywhere, and opening `/admin/...` or `/doctor/...` redirects back.
+- [ ] The menu shows **Upload files**, **Billing**, **Reviews** and **Revenue recovery**, but not Staff, Audit or Clinic settings.
+- [ ] **Upload files**: upload several files across categories. A tick appears only after the server has stored them. A double click doesn't create two records.
+- [ ] **Delete**: the bin icon on a just-uploaded file asks "Delete file?"; it disappears from "Your uploads". After 24 hours there is no bin icon.
+- [ ] "Your uploads for this patient" lists metadata only. There's no View or Download anywhere.
+- [ ] **Billing → New invoice**: create and issue an invoice; there is no Void, refund or EMI option.
+- [ ] **Reviews**: schedule a review and assign a doctor.
 
 ## Patient
 

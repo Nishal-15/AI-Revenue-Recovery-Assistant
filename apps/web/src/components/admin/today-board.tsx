@@ -9,6 +9,7 @@ import { CLINIC_TZ, fmtTime, titleCase } from '@/lib/utils';
 import { useAuth } from '@/stores/auth-store';
 import { AppointmentActions, RiskPill } from './appointment-actions';
 import { InsightsPanel } from './insights-panel';
+import { PendingRequestsBanner } from './pending-requests-banner';
 import { PageTitle, statusTone } from './shell';
 
 /** Home for clinical & front-desk roles: today's list (doctors see their own) + AI day insights. */
@@ -23,6 +24,7 @@ export function TodayBoard() {
   return (
     <>
       <PageTitle title={`Good day, ${user.firstName}`} subtitle={user.role === 'DOCTOR' ? 'Your patients today' : 'Today at the clinic'} />
+      <PendingRequestsBanner />
       <div className="grid gap-6 xl:grid-cols-[1.5fr_1fr]">
         <Card>
           <CardHeader>

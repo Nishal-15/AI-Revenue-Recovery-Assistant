@@ -12,6 +12,24 @@ export function maskDatabaseUrl(url = process.env.DATABASE_URL ?? ''): string {
   }
 }
 
+/**
+ * Supabase's pooler allows only a fixed number of clients (15 on small projects). Prisma's default
+ * pool (CPU count × 2 + 1) can exceed that and make requests wait until they time out
+ * ("Timed out fetching a new connection from the connection pool").
+ */
+export function poolAdvice(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (!u.hostname.endsWith('pooler.supabase.com')) return null;
+    const tips: string[] = [];
+    if (!u.searchParams.get('connection_limit')) tips.push('add connection_limit=5');
+    if (u.port === '6543') tips.push('use the session pooler (port 5432, without pgbouncer=true) for this long-running server');
+    return tips.length ? `DATABASE_URL: ${tips.join('; ')} (docs/07-setup-windows.md → Database connection)` : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Human-readable cause for the most common connection failures. */
 function explain(err: unknown): string {
   if (err instanceof Prisma.PrismaClientInitializationError) {
@@ -36,7 +54,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   private readonly logger = new Logger('Database');
 
   constructor() {
-    super({ log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'] });
+    super({
+      log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+      // Prisma's 2-second default for getting a connection is too tight over a hosted pooler.
+      transactionOptions: { maxWait: 10_000, timeout: 15_000 },
+    });
   }
 
   /** Connects with a few retries (hosted databases may be waking from auto-suspend). */
@@ -47,6 +69,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         await this.$connect();
         await this.$queryRaw`SELECT 1`;
         this.logger.log(`Connected to ${maskDatabaseUrl()}`);
+        const advice = poolAdvice(process.env.DATABASE_URL ?? '');
+        if (advice) this.logger.warn(advice);
         return;
       } catch (err) {
         const reason = explain(err);

@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import { APPOINTMENT_SOURCES, APPOINTMENT_STATUSES, CONSULTATION_MODES } from './appointments';
-import { ROLES } from './rbac';
+import { ASSIGNABLE_STAFF_ROLES } from './rbac';
 
 const phone = z
   .string()
@@ -48,6 +48,15 @@ export const registerPatientSchema = z.object({
 });
 export type RegisterPatientInput = z.infer<typeof registerPatientSchema>;
 
+/**
+ * "Sign up with Google" for new patients: Google supplies the verified email address (taken only
+ * from the signed Google token, never from the form), so there is no email or password field.
+ */
+export const googleRegisterSchema = registerPatientSchema.omit({ email: true, password: true }).extend({
+  credential: z.string().min(100).max(4096),
+});
+export type GoogleRegisterInput = z.infer<typeof googleRegisterSchema>;
+
 export const forgotPasswordSchema = z.object({ email });
 export const resetPasswordSchema = z.object({ token: z.string().min(20), password });
 
@@ -56,7 +65,8 @@ export const createStaffSchema = z.object({
   phone: phone.optional(),
   firstName: z.string().trim().min(1).max(80),
   lastName: z.string().trim().min(1).max(80),
-  role: z.enum(ROLES).exclude(['PATIENT']),
+  /** New staff: Super Admin, Doctor or Receptionist. */
+  role: z.enum(ASSIGNABLE_STAFF_ROLES),
   /** Required when role = DOCTOR: creates the clinical profile used for scheduling. */
   doctor: z
     .object({
@@ -311,6 +321,8 @@ export const ALLOWED_UPLOAD_MIME = [
   'application/dicom',
 ] as const;
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+/** How long the person who uploaded a file can still delete it (a wrong file or the wrong patient). Afterwards it can only be archived. */
+export const UPLOAD_DELETE_WINDOW_HOURS = 24;
 
 export const uploadRequestSchema = z.object({
   patientId: cuid,

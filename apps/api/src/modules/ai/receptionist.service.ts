@@ -1,5 +1,4 @@
 import { HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import Anthropic from '@anthropic-ai/sdk';
 import { doctorName, formatINR, localDateISO } from '@aesthetiq/shared';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -9,10 +8,11 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { formatWhen, NotificationsService } from '../notifications/notifications.service';
 import { AvailabilityService } from '../scheduling/availability.service';
-import { ClaudeClient } from './claude.client';
+import { ConfirmationGate } from './confirmation-gate';
+import { GeminiClient, isGeminiTranscript } from './gemini.client';
 import { RECEPTIONIST_SYSTEM, RECEPTIONIST_TOOLS } from './receptionist.prompt';
 
-type Msg = Anthropic.Beta.BetaMessageParam;
+type Msg = { role?: string; parts?: { text?: string }[] };
 
 const MAX_TOOL_ROUNDS = 8;
 const MAX_TURNS = 40;
@@ -62,86 +62,54 @@ export interface ReceptionistReply {
 }
 
 /**
- * AI receptionist: Claude with clinic tools in an append-only manual loop.
- * The transcript (including tool calls and thinking blocks) is persisted
- * verbatim so every follow-up request extends — never edits — the history.
+ * AI receptionist (website concierge): Gemini with clinic tools (GeminiClient.toolChat).
+ * The transcript, including function calls, is stored as returned so each follow-up
+ * request extends — never edits — the history.
  */
 @Injectable()
 export class ReceptionistService {
   private readonly logger = new Logger(ReceptionistService.name);
 
   constructor(
-    private readonly claude: ClaudeClient,
+    private readonly gemini: GeminiClient,
     private readonly prisma: PrismaService,
     private readonly availability: AvailabilityService,
     private readonly appointments: AppointmentsService,
     private readonly notifications: NotificationsService,
+    private readonly gate: ConfirmationGate,
   ) {}
 
   async chat(input: { conversationId?: string; message: string }, meta: { ip?: string }): Promise<ReceptionistReply> {
-    if (!env().AI_RECEPTIONIST_ENABLED || !this.claude.enabled) {
+    if (!env().AI_RECEPTIONIST_ENABLED || !this.gemini.enabled) {
       throw new HttpException({ code: 'AI_DISABLED', message: 'Our concierge is offline right now — please call or WhatsApp us.' }, 503);
     }
+    // Website chats only: a portal conversation id can't be continued here.
     const convo = input.conversationId
-      ? await this.prisma.aiConversation.findUnique({ where: { id: input.conversationId } })
+      ? await this.prisma.aiConversation.findFirst({ where: { id: input.conversationId, channel: 'web' } })
       : await this.prisma.aiConversation.create({ data: { messages: [], ip: meta.ip } });
-    if (!convo) throw new NotFoundException('Conversation expired — please start a new chat');
+    if (!convo || !isGeminiTranscript(convo.messages)) throw new NotFoundException('Conversation expired — please start a new chat');
     if (convo.turnCount >= MAX_TURNS) {
       return { conversationId: convo.id, reply: 'We’ve covered a lot! For anything else, our team is a WhatsApp message or call away.', escalated: convo.escalated };
     }
 
-    const messages = convo.messages as unknown as Msg[];
     const clock = new Intl.DateTimeFormat('en-IN', { timeZone: env().CLINIC_TIMEZONE, dateStyle: 'full', timeStyle: 'short' }).format(new Date());
-    messages.push({ role: 'user', content: `[Clinic time: ${clock} IST · today is ${localDateISO(new Date(), env().CLINIC_TIMEZONE)}]\n${input.message}` });
-
     const state: { booking?: ReceptionistReply['booking']; escalated: boolean } = { escalated: convo.escalated };
-    let reply = '';
+    const result = await this.gemini.toolChat({
+      system: RECEPTIONIST_SYSTEM,
+      tools: RECEPTIONIST_TOOLS,
+      history: convo.messages,
+      message: `[Clinic time: ${clock} IST · today is ${localDateISO(new Date(), env().CLINIC_TIMEZONE)}]
+${input.message}`,
+      runTool: (name, args) => this.runTool(name, args, convo.id, convo.turnCount, state),
+      maxRounds: MAX_TOOL_ROUNDS,
+    });
+    const reply = result.blocked
+      ? 'I’m not able to help with that here, but our team will be glad to — please call or WhatsApp the clinic.'
+      : result.reply || 'Let me get a team member to help with this — they’ll reach out shortly.';
 
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const response = await this.claude.client.beta.messages.create({
-        model: this.claude.model,
-        max_tokens: 8000,
-        system: [{ type: 'text', text: RECEPTIONIST_SYSTEM, cache_control: { type: 'ephemeral' } }],
-        tools: RECEPTIONIST_TOOLS,
-        messages,
-        output_config: { effort: 'low' },
-        betas: [ClaudeClient.FALLBACK_BETA],
-        fallbacks: 'default',
-      });
-      messages.push({ role: 'assistant', content: response.content as Anthropic.Beta.BetaContentBlockParam[] });
-
-      if (response.stop_reason === 'refusal') {
-        reply = 'I’m not able to help with that here, but our team will be glad to — please call or WhatsApp the clinic.';
-        break;
-      }
-      const toolUses = response.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use');
-      if (response.stop_reason !== 'tool_use' || toolUses.length === 0) {
-        reply = response.content
-          .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')
-          .map((b) => b.text)
-          .join('\n')
-          .trim();
-        break;
-      }
-      // Run every tool call from this turn and return all results in one user message.
-      const results: Anthropic.Beta.BetaToolResultBlockParam[] = await Promise.all(
-        toolUses.map(async (t) => {
-          try {
-            const out = await this.runTool(t.name, t.input, convo.id, state);
-            return { type: 'tool_result' as const, tool_use_id: t.id, content: JSON.stringify(out) };
-          } catch (err) {
-            const message = err instanceof HttpException ? JSON.stringify(err.getResponse()) : err instanceof Error ? err.message : 'Tool failed';
-            return { type: 'tool_result' as const, tool_use_id: t.id, is_error: true, content: message.slice(0, 500) };
-          }
-        }),
-      );
-      messages.push({ role: 'user', content: results });
-    }
-
-    if (!reply) reply = 'Let me get a team member to help with this — they’ll reach out shortly.';
     await this.prisma.aiConversation.update({
       where: { id: convo.id },
-      data: { messages: messages as unknown as Prisma.InputJsonValue, turnCount: { increment: 1 }, escalated: state.escalated },
+      data: { messages: result.history as unknown as Prisma.InputJsonValue, turnCount: { increment: 1 }, escalated: state.escalated },
     });
     return { conversationId: convo.id, reply, booking: state.booking, escalated: state.escalated };
   }
@@ -162,7 +130,30 @@ export class ReceptionistService {
     return appt;
   }
 
-  private async runTool(name: string, raw: unknown, conversationId: string, state: { booking?: ReceptionistReply['booking']; escalated: boolean }) {
+  /** Booking and rescheduling only prepare; they run after the guest confirms in their next message. */
+  private async runTool(name: string, raw: unknown, conversationId: string, turn: number, state: { booking?: ReceptionistReply['booking']; escalated: boolean }) {
+    if (name === 'confirm_action') {
+      const pending = await this.gate.take(conversationId, turn);
+      return this.execute(pending.action, pending.args, conversationId, state);
+    }
+    if (name === 'request_booking') {
+      const i = this.parse(name, raw);
+      if (!i.consent_to_contact) throw new Error('Ask the guest for consent to be contacted before booking');
+      const service = await this.prisma.service.findUnique({ where: { id: i.service_id }, select: { name: true } });
+      const doctor = await this.prisma.doctor.findUnique({ where: { id: i.doctor_id }, select: { title: true, displayName: true } });
+      if (!service || !doctor) throw new Error('Unknown service or doctor id: use list_services and find_available_slots');
+      const summary = `Booking request: ${service.name} with ${doctorName(doctor)}, ${formatWhen(new Date(i.start))}, for ${i.first_name} ${i.last_name} (mobile ending ${i.phone.slice(-4)}). They agree to be contacted about it. The clinic confirms it.`;
+      return this.gate.propose(conversationId, turn, name, i, summary);
+    }
+    if (name === 'reschedule_appointment') {
+      const i = this.parse(name, raw);
+      const a = await this.verify(i.reference, i.phone); // verify before asking, so nothing is revealed to the wrong person
+      return this.gate.propose(conversationId, turn, name, i, `Move appointment ${a.reference} (${a.service.name}) from ${formatWhen(a.startsAt)} to ${formatWhen(new Date(i.new_start))}. It then waits for the clinic to confirm again.`);
+    }
+    return this.execute(name, raw, conversationId, state);
+  }
+
+  private async execute(name: string, raw: unknown, conversationId: string, state: { booking?: ReceptionistReply['booking']; escalated: boolean }) {
     switch (name) {
       case 'list_services': {
         const services = await this.prisma.service.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
@@ -260,10 +251,9 @@ export class ReceptionistService {
   /** Staff view of a conversation (for escalations) — tool plumbing stripped. */
   async transcript(id: string) {
     const c = await this.prisma.aiConversation.findUniqueOrThrow({ where: { id } });
-    const turns = (c.messages as unknown as Msg[]).flatMap((m) => {
-      const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : (m.content as { type: string; text?: string }[]);
-      const text = blocks.filter((b) => b.type === 'text' && b.text).map((b) => b.text).join('\n');
-      return text ? [{ role: m.role, text }] : [];
+    const turns = (isGeminiTranscript(c.messages) ? (c.messages as Msg[]) : []).flatMap((m) => {
+      const text = (m.parts ?? []).map((p) => p.text ?? '').filter(Boolean).join('\n');
+      return text ? [{ role: m.role === 'model' ? 'assistant' : 'user', text }] : [];
     });
     return { id: c.id, createdAt: c.createdAt, escalated: c.escalated, patientId: c.patientId, leadId: c.leadId, turns };
   }

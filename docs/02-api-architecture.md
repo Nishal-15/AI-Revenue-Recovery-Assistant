@@ -41,7 +41,7 @@ flowchart LR
 | billing | `modules/billing` | GST invoices, FY numbering, payments, Razorpay orders/webhooks, refunds, EMI, ageing, reports |
 | notifications | `modules/notifications` | templates, channel matrix, BullMQ producer/consumer, reminders, WhatsApp webhook, SSE |
 | analytics | `modules/analytics` | dashboard KPIs, funnel, utilisation, cohorts, treatment performance, marketing ROI (5-min Redis cache) |
-| ai | `modules/ai` | Claude receptionist (tool use) + marketing studio (structured outputs) |
+| ai | `modules/ai` | Gemini website concierge and patient-portal booking assistant (function calling) + marketing studio (JSON output) |
 | portal | `modules/portal` | `/me/*` patient self-service, consents, export, erasure request |
 | cms | `modules/cms` | blog/testimonials/gallery (consent-gated), contact → lead, campaigns |
 | audit | `modules/audit` | list + chain verification |
@@ -90,9 +90,10 @@ flowchart LR
 | Nginx | 10 r/min burst 5 | 30 r/min | 30 r/min | 20 r/s |
 | NestJS Throttler (Redis) | login 5/min, MFA 10/min, reset 3/15 min | 8 / 10 min | 20/min | 120/min |
 
-## AI services (Claude)
+## AI services (Google Gemini, budget tier)
 
-- Model `claude-opus-5-5` (env `AI_MODEL`), Anthropic TypeScript SDK, server-side refusal fallbacks (`fallbacks: 'default'`).
-- **Receptionist**: manual, append-only tool loop (transcript persisted verbatim so prompt caching and thinking-block continuity work). Tools: `list_services`, `find_available_slots`, `request_booking`, `lookup_appointment`, `reschedule_appointment`, `save_callback_request`, `escalate_to_staff`. Every tool input is Zod-validated; identity is verified by reference + mobile before revealing anything; bookings require explicit consent and still land as `PENDING`.
-- **Marketing**: `beta.messages.parse` with Zod structured outputs (social posts, SEO blog, campaign plan); DCI advertising rules in the system prompt; drafts always need human review, blog drafts enter the CMS as `IN_REVIEW`.
+- Model `gemini-3.5-flash-lite` (env `GEMINI_MODEL`), `@google/genai` SDK, one shared client (`modules/ai/gemini.client.ts`). Budget controls: flash-lite tier, temperature ≤ 0.3, 800-token reply cap, only the last 8 turns re-sent per request (long chats don't grow in cost), identical system prompt and tool list on every call (Gemini implicit caching). Patient chats need a paid-tier project; production refuses to start with AI on until `AI_DATA_PROCESSING_AGREEMENT=true`.
+- **Receptionist** (website concierge): append-only function-calling loop (model turns stored exactly as returned, so Gemini's thought signatures come back unchanged). Tools: `list_services`, `find_available_slots`, `request_booking`, `lookup_appointment`, `reschedule_appointment`, `save_callback_request`, `escalate_to_staff`. Every tool input is Zod-validated; identity is verified by reference + mobile before revealing anything; bookings require explicit consent and still land as `PENDING`.
+- **Patient portal booking assistant** (`POST /ai/portal-assistant`, patients only, 20/min; switch: `AI_PORTAL_ASSISTANT_ENABLED`): the same append-only tool loop, acting as the signed-in patient — no identity check. Tools: `list_services`, `check_availability` (free days × morning/afternoon/evening), `request_visit`, `my_bookings`, `accept_offered_time`, `ask_for_other_times`, `cancel_booking`, `escalate_to_staff`. Every tool calls the same services as the portal forms, so the visit-request limits, the 4-hour change cut-off and ownership checks all apply. Closed JSON-schema tool parameters, validated again with Zod; conversations stored with `channel = 'portal'` and the patient's id, and only that patient can continue one. Shown on **Request a visit** above the form.
+- **Marketing**: Gemini JSON output against a JSON Schema generated from the Zod schema, validated with Zod (social posts, SEO blog, campaign plan); DCI advertising rules in the system prompt; drafts always need human review, blog drafts enter the CMS as `IN_REVIEW`.
 - **Scheduling AI** (no LLM): explainable scoring + logistic no-show model in `packages/shared/src/scheduling`.

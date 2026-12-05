@@ -1,8 +1,8 @@
 'use client';
 
-import { can, canManageRole, createStaffSchema, ROLE_LABELS, STAFF_ROLES, type Role } from '@aesthetiq/shared';
+import { ASSIGNABLE_STAFF_ROLES, can, canManageRole, createStaffSchema, ROLE_LABELS, type Role } from '@aesthetiq/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { CalendarClock, Copy, Pencil, UserPlus } from 'lucide-react';
+import { CalendarClock, Copy, KeyRound, LockOpen, Pencil, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { PageTitle } from '@/components/admin/shell';
 import { Button } from '@/components/ui/button';
@@ -23,6 +23,8 @@ interface Staff {
   role: Role;
   status: 'ACTIVE' | 'SUSPENDED' | 'DEACTIVATED' | string;
   lastLoginAt?: string | null;
+  /** set after 5 wrong passwords; cleared by Unlock or after 15 minutes */
+  lockedUntil?: string | null;
   staffProfile?: { department?: string | null; designation?: string | null } | null;
   doctor?: { id: string; slug: string; specialization: string } | null;
 }
@@ -33,6 +35,18 @@ export default function StaffPage() {
   const [inviting, setInviting] = useState(false);
   const [editing, setEditing] = useState<Staff>();
   const [hoursFor, setHoursFor] = useState<Staff>();
+  const [resetting, setResetting] = useState<Staff>();
+  const qc = useQueryClient();
+  const [unlockError, setUnlockError] = useState<string>();
+  const unlock = async (s: Staff) => {
+    setUnlockError(undefined);
+    try {
+      await api.post(`/staff/${s.id}/unlock`);
+      await qc.invalidateQueries({ queryKey: ['staff'] });
+    } catch (err) {
+      setUnlockError(err instanceof ApiError ? err.message : 'Could not unlock the account');
+    }
+  };
   const canHours = !!me && can(me.role, 'schedule:manage');
   return (
     <>
@@ -46,6 +60,7 @@ export default function StaffPage() {
         }
       />
       {q.error && <p className="mb-4 text-sm text-danger">{q.error.message}</p>}
+      {unlockError && <p className="mb-4 text-sm text-danger" role="alert">{unlockError}</p>}
       <Card className="overflow-x-auto">
         <table className="w-full min-w-[52rem] text-sm">
           <thead className="bg-porcelain-50 text-left text-xs text-ink-400">
@@ -67,6 +82,7 @@ export default function StaffPage() {
             )}
             {q.data?.map((s) => {
               const manageable = !!me && me.id !== s.id && canManageRole(me.role, s.role);
+              const locked = !!s.lockedUntil && new Date(s.lockedUntil) > new Date();
               return (
                 <tr key={s.id}>
                   <td className="px-5 py-3">
@@ -81,6 +97,11 @@ export default function StaffPage() {
                   </td>
                   <td className="px-5 py-3">
                     <Badge tone={s.status === 'ACTIVE' ? 'success' : 'neutral'}>{titleCase(s.status)}</Badge>
+                    {locked && (
+                      <p className="mt-1">
+                        <Badge tone="danger">Locked until {new Date(s.lockedUntil!).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</Badge>
+                      </p>
+                    )}
                   </td>
                   <td className="px-5 py-3 text-ink-500">{s.lastLoginAt ? fmtDateTime(s.lastLoginAt) : 'Never'}</td>
                   <td className="px-5 py-3">
@@ -88,6 +109,16 @@ export default function StaffPage() {
                       {s.doctor && canHours && (
                         <Button size="sm" variant="ghost" onClick={() => setHoursFor(s)} aria-label={`Working hours for ${s.firstName}`}>
                           <CalendarClock /> Hours
+                        </Button>
+                      )}
+                      {manageable && locked && (
+                        <Button size="sm" variant="ghost" onClick={() => void unlock(s)} aria-label={`Unlock ${s.firstName}`}>
+                          <LockOpen /> Unlock
+                        </Button>
+                      )}
+                      {manageable && s.status === 'ACTIVE' && (
+                        <Button size="sm" variant="ghost" onClick={() => setResetting(s)} aria-label={`Send ${s.firstName} a password reset link`}>
+                          <KeyRound /> Reset password
                         </Button>
                       )}
                       {manageable && (
@@ -105,12 +136,14 @@ export default function StaffPage() {
       </Card>
       {inviting && me && <InviteDialog actorRole={me.role} onClose={() => setInviting(false)} />}
       {editing && me && <EditDialog staff={editing} actorRole={me.role} onClose={() => setEditing(undefined)} />}
+      {resetting && <ResetPasswordDialog staff={resetting} onClose={() => setResetting(undefined)} />}
       {hoursFor?.doctor && <HoursDialog staff={hoursFor} doctorId={hoursFor.doctor.id} onClose={() => setHoursFor(undefined)} />}
     </>
   );
 }
 
-const assignableRoles = (actor: Role) => (STAFF_ROLES as readonly Role[]).filter((r) => canManageRole(actor, r));
+/** Super Admin, Doctor, Receptionist — whichever of those this administrator may grant. */
+const assignableRoles = (actor: Role) => (ASSIGNABLE_STAFF_ROLES as readonly Role[]).filter((r) => canManageRole(actor, r));
 
 function InviteDialog({ actorRole, onClose }: { actorRole: Role; onClose: () => void }) {
   const qc = useQueryClient();
@@ -280,6 +313,10 @@ function EditDialog({ staff, actorRole, onClose }: { staff: Staff; actorRole: Ro
                   {ROLE_LABELS[r]}
                 </option>
               ))}
+              {/* An older role (Clinic Admin, Nurse, Finance) stays selected so saving other changes doesn't move the person. */}
+              {staff.role !== 'DOCTOR' && !(ASSIGNABLE_STAFF_ROLES as readonly Role[]).includes(staff.role) && (
+                <option value={staff.role}>{ROLE_LABELS[staff.role]} (no longer offered)</option>
+              )}
             </Select>
           </Field>
           <Field label="Status" htmlFor="e-status">
@@ -400,6 +437,75 @@ function HoursDialog({ staff, doctorId, onClose }: { staff: Staff; doctorId: str
               Save working hours
             </Button>
           </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Sends a staff member a single-use set-password link (24 h). Without email (development) the link is shown to copy. */
+function ResetPasswordDialog({ staff, onClose }: { staff: Staff; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [result, setResult] = useState<{ setupLink?: string }>();
+  const [copied, setCopied] = useState(false);
+  const send = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      setResult(await api.post<{ sent: boolean; setupLink?: string }>(`/staff/${staff.id}/password-reset`));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not send the link');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent title={`Reset password · ${staff.firstName} ${staff.lastName}`} description="They get a single-use link to choose a new password (valid 24 hours). They are signed out everywhere until they do.">
+        {!result && (
+          <>
+            <p className="text-sm text-ink-600">
+              The link goes to <span className="font-medium text-ink-900">{staff.email}</span>.
+            </p>
+            {error && <p className="mt-3 text-sm text-danger" role="alert">{error}</p>}
+            <div className="mt-5 flex justify-end gap-2">
+              <Button variant="ghost" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button variant="ink" loading={busy} onClick={() => void send()}>
+                <KeyRound /> Send reset link
+              </Button>
+            </div>
+          </>
+        )}
+        {result && !result.setupLink && (
+          <>
+            <p className="text-sm text-ink-700" role="status">Reset link emailed to {staff.email}.</p>
+            <div className="mt-5 flex justify-end">
+              <Button variant="ink" onClick={onClose}>Done</Button>
+            </div>
+          </>
+        )}
+        {result?.setupLink && (
+          <>
+            <p className="text-sm text-ink-700" role="status">Email isn’t set up yet, so copy this link and give it to {staff.firstName} privately (for example in person or by WhatsApp):</p>
+            <div className="mt-3 flex items-center gap-2 rounded-xl bg-porcelain-100 p-3">
+              <code className="min-w-0 flex-1 truncate text-xs text-ink-700">{result.setupLink}</code>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  void navigator.clipboard.writeText(result.setupLink!).then(() => setCopied(true));
+                }}
+              >
+                <Copy /> {copied ? 'Copied' : 'Copy'}
+              </Button>
+            </div>
+            <div className="mt-5 flex justify-end">
+              <Button variant="ink" onClick={onClose}>Done</Button>
+            </div>
+          </>
         )}
       </DialogContent>
     </Dialog>

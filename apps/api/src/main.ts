@@ -1,4 +1,5 @@
 import './config/load-env';
+import './instrument';
 import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -61,6 +62,12 @@ async function bootstrap() {
       .build();
     SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, config));
   }
+
+  // Slow-client protection: headers within 15 s, a whole request (incl. a 50 MB upload) within 2 min.
+  const server = app.getHttpServer() as import('node:http').Server;
+  server.headersTimeout = 15_000;
+  server.requestTimeout = 120_000;
+  server.keepAliveTimeout = 5_000;
 
   await app.listen(e.PORT, '0.0.0.0');
   new Logger('Bootstrap').log(`API listening on :${e.PORT} (${e.NODE_ENV})`);

@@ -14,7 +14,7 @@ import { sniffMime } from '../modules/files/malware-scanner';
 import { CHANNEL_MATRIX, TEMPLATES, TEMPLATE_KEYS } from '../modules/notifications/templates';
 import { ALLOW_MFA_PENDING, IS_PUBLIC, PERMISSIONS_KEY } from './decorators';
 import { decryptField, encryptField } from './field-encryption';
-import { JwtAuthGuard, PermissionsGuard, revokedBeforeKey } from './guards';
+import { JwtAuthGuard, PermissionsGuard, revokedBeforeKey, revokedSessionKey } from './guards';
 import { ZodPipe } from './zod.pipe';
 
 const jwt = new JwtService();
@@ -48,23 +48,40 @@ describe('JwtAuthGuard', () => {
     await expect(guard.canActivate(ctx({ authorization: `Bearer ${forged}` }).context)).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
-  it('blocks staff without MFA except on enrolment routes', async () => {
-    const token = sign({ sub: 'u1', role: 'DOCTOR', sid: 's', mfa: false });
+  it('blocks an administrator without the sign-in code except on enrolment routes', async () => {
+    const token = sign({ sub: 'u1', role: 'SUPER_ADMIN', sid: 's', mfa: false });
     await expect(guard.canActivate(ctx({ authorization: `Bearer ${token}` }).context)).rejects.toBeInstanceOf(ForbiddenException);
     const { context, req } = ctx({ authorization: `Bearer ${token}` }, { [ALLOW_MFA_PENDING]: true });
     await expect(guard.canActivate(context)).resolves.toBe(true);
-    expect(req.user).toMatchObject({ id: 'u1', role: 'DOCTOR', mfaSatisfied: false });
+    expect(req.user).toMatchObject({ id: 'u1', role: 'SUPER_ADMIN', mfaSatisfied: false });
+  });
+
+  it('lets receptionists and doctors in with the password alone (clinic decision: code for admins only)', async () => {
+    for (const role of ['RECEPTIONIST', 'DOCTOR'] as const) {
+      const token = sign({ sub: 'u2', role, sid: 's', mfa: false });
+      await expect(guard.canActivate(ctx({ authorization: `Bearer ${token}` }).context)).resolves.toBe(true);
+    }
   });
 
   it('refuses tokens issued before a role change / revocation, accepts newer ones', async () => {
     const store = new Map<string, string>();
-    const redis = { get: async (k: string) => store.get(k) ?? null } as never;
+    const redis = { get: async (k: string) => store.get(k) ?? null, exists: async (k: string) => (store.has(k) ? 1 : 0) } as never;
     const g = new JwtAuthGuard(new Reflector(), jwt, redis);
     const old = sign({ sub: 'u9', role: 'SUPER_ADMIN', sid: 's', mfa: true, iat: Math.floor(Date.now() / 1000) - 120 });
     store.set(revokedBeforeKey('u9'), String(Date.now() - 60_000));
     await expect(g.canActivate(ctx({ authorization: `Bearer ${old}` }).context)).rejects.toBeInstanceOf(UnauthorizedException);
     const fresh = sign({ sub: 'u9', role: 'DOCTOR', sid: 's2', mfa: true });
     await expect(g.canActivate(ctx({ authorization: `Bearer ${fresh}` }).context)).resolves.toBe(true);
+  });
+
+  it('refuses the access token of a signed-out session straight away', async () => {
+    const store = new Map<string, string>();
+    const redis = { get: async (k: string) => store.get(k) ?? null, exists: async (k: string) => (store.has(k) ? 1 : 0) } as never;
+    const g = new JwtAuthGuard(new Reflector(), jwt, redis);
+    const token = sign({ sub: 'u7', role: 'RECEPTIONIST', sid: 'family-1', mfa: true });
+    await expect(g.canActivate(ctx({ authorization: `Bearer ${token}` }).context)).resolves.toBe(true);
+    store.set(revokedSessionKey('family-1'), '1');
+    await expect(g.canActivate(ctx({ authorization: `Bearer ${token}` }).context)).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
   it('lets patients through without MFA', async () => {

@@ -33,10 +33,19 @@ async function transport(method: Method, path: string, body: unknown, token: str
   });
 }
 
+/** Shown when the server is restarting or unreachable (its reply isn't the API's JSON). */
+const SERVER_DOWN = 'The clinic server isn’t responding right now. Please try again in a moment.';
+
 async function parse<T>(res: Response): Promise<T> {
   if (res.status === 204) return undefined as T;
   const text = await res.text();
-  const json = text ? JSON.parse(text) : undefined;
+  let json: { message?: string; code?: string; issues?: { path: string; message: string }[] } | undefined;
+  try {
+    json = text ? JSON.parse(text) : undefined;
+  } catch {
+    // Not the API's own reply (e.g. a proxy's "Internal Server Error" while the API restarts).
+    throw new ApiError(res.ok ? 'Unexpected reply from the server. Please try again.' : SERVER_DOWN, res.ok ? 502 : res.status, 'SERVER_UNAVAILABLE');
+  }
   if (!res.ok) {
     throw new ApiError(json?.message ?? 'Something went wrong', res.status, json?.code, json?.issues);
   }
@@ -81,14 +90,27 @@ export async function request<T>(method: Method, path: string, body?: unknown): 
     return demoRequest<T>(method, path, body, useAuth.getState().accessToken);
   }
   const token = useAuth.getState().accessToken;
-  let res = await transport(method, path, body, token);
+  const send = async (t: string | null) => {
+    try {
+      let r = await transport(method, path, body, t);
+      // Reads are safe to repeat: give a restarting server one more chance before showing an error.
+      if (method === 'GET' && r.status >= 500 && !(r.headers.get('content-type') ?? '').includes('json')) {
+        await new Promise((ok) => setTimeout(ok, 1500));
+        r = await transport(method, path, body, t);
+      }
+      return r;
+    } catch {
+      throw new ApiError(SERVER_DOWN, 503, 'SERVER_UNAVAILABLE');
+    }
+  };
+  let res = await send(token);
   if (res.status === 401 && token && !path.startsWith('/auth/')) {
     const session = await refreshSession();
     if (!session) {
       useAuth.getState().clear();
       throw new ApiError('Your session has ended. Please sign in again.', 401, 'SESSION_EXPIRED');
     }
-    res = await transport(method, path, body, session.accessToken);
+    res = await send(session.accessToken);
   }
   return parse<T>(res);
 }

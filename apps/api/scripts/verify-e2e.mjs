@@ -162,6 +162,10 @@ async function main() {
   check('Staff: invite receptionist', inviteRec.status === 201, `status ${inviteRec.status}`);
   const missingDoctorFields = await call('POST', '/staff', { token: admin.token, body: { firstName: 'E2E', lastName: 'NoReg', email: `noreg.${tag}@e2e.test`, role: 'DOCTOR' } });
   check('Staff: doctor invite without registration details rejected (400)', missingDoctorFields.status === 400);
+  for (const role of ['NURSE', 'FINANCE', 'CLINIC_ADMIN']) {
+    const old = await call('POST', '/staff', { token: admin.token, body: { firstName: 'E2E', lastName: `Old ${role}`, email: `old.${role.toLowerCase()}.${tag}@e2e.test`, role } });
+    check(`Staff: the ${role} role is no longer offered (400)`, old.status === 400, `status ${old.status}`);
+  }
   const inviteDoc = await call('POST', '/staff', {
     token: admin.token,
     body: { firstName: 'E2E', lastName: `Doctor ${tag}`, email: `doctor.${tag}@e2e.test`, role: 'DOCTOR', doctor: { specialization: 'General Dentist', registrationNumber: `E2E-${tag}`, serviceIds: services.slice(0, 2).map((s) => s.id) } },
@@ -181,8 +185,10 @@ async function main() {
     check('Staff: invitee sets password via one-time link', reset.status >= 200 && reset.status < 300, `status ${reset.status}`);
     const reuse = await call('POST', '/auth/password/reset', { body: { token, password: strongPassword() } });
     check('Staff: invite link cannot be reused', reuse.status >= 400);
-    reception = (await signIn(`reception.${tag}@e2e.test`, recPw)).token;
-    check('Staff: receptionist signs in with password + emailed code', !!reception);
+    // Only administrators get the emailed sign-in code; the receptionist's password alone opens the session.
+    const recLogin = await call('POST', '/auth/login', { body: { email: `reception.${tag}@e2e.test`, password: recPw } });
+    check('Auth: receptionist signs in with the password alone (no sign-in code)', !!recLogin.data?.accessToken && !recLogin.data?.mfaRequired && recLogin.data?.user?.role === 'RECEPTIONIST', `status ${recLogin.status}`);
+    reception = recLogin.data?.accessToken ?? (await signIn(`reception.${tag}@e2e.test`, recPw)).token;
   }
 
   // ── 4. Role-based access control ─────────────────────────────────────────
@@ -192,7 +198,9 @@ async function main() {
     check('RBAC: receptionist cannot read audit log (403)', (await call('GET', '/audit', { token: reception })).status === 403);
     check('RBAC: receptionist cannot create a Super Admin (403)', (await call('POST', '/staff', { token: reception, body: { firstName: 'X', lastName: 'Y', email: `x.${tag}@e2e.test`, role: 'SUPER_ADMIN' } })).status === 403);
     check('RBAC: receptionist cannot view analytics (403)', (await call('GET', '/analytics/dashboard', { token: reception })).status === 403);
-    check('RBAC: receptionist cannot schedule reviews (403)', (await call('POST', '/reviews', { token: reception, body: { patientId: pA.data?.id, reviewDate: '2030-01-01' } })).status === 403);
+    const recReview = await call('POST', '/reviews', { token: reception, body: { patientId: pA.data?.id, reviewDate: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10), purpose: 'E2E front-desk review' } });
+    check('RBAC: receptionist schedules follow-up reviews (Nurse role retired)', recReview.status === 201, `status ${recReview.status} ${recReview.data?.message ?? ''}`);
+    if (recReview.data?.id) await call('POST', `/reviews/${recReview.data.id}/cancel`, { token: reception, body: { reason: 'E2E clean-up' } });
   }
   const reg = await call('POST', '/auth/register', {
     body: { firstName: 'E2E', lastName: `Patient ${tag}`, email: `patient.${tag}@e2e.test`, phone: phone(50), dateOfBirth: '1988-02-02', gender: 'OTHER', password: strongPassword(), acceptPrivacyPolicy: true },
@@ -285,6 +293,16 @@ async function main() {
   let doctor2Id;
   // ── 5b. Visit requests (day + part of day → clinic confirms / offers alternatives) ─
   const docId = inviteDoc.data?.doctor?.id;
+  // Booking a patient into the E2E doctor's diary is what makes them "assigned" to that doctor.
+  const assignToDoctor = async (patientId) => {
+    const svcId = ((((await call('GET', '/doctors')).data ?? []).find((d) => d.id === docId)?.services) ?? [])[0]?.service?.id;
+    const free = (await call('GET', `/scheduling/availability?serviceId=${svcId}&doctorId=${docId}&from=${today}&days=28`)).data?.slots ?? [];
+    for (const slot of free.slice(-6).reverse()) {
+      const r = await call('POST', '/appointments/staff', { token: admin.token, body: { patientId, serviceId: svcId, doctorId: docId, start: slot.start, source: 'RECEPTION' } });
+      if (r.status === 201) return r;
+    }
+    return null;
+  };
   if (patientToken && docId) {
     // Give the doctor full weekday hours again so there is room to work with.
     const fullWeek = [1, 2, 3, 4, 5, 6].flatMap((d) => [
@@ -364,7 +382,9 @@ async function main() {
       await call('PUT', `/scheduling/doctors/${doc2Id}/windows`, { token: admin.token, body: { windows: fullWeek } });
       const docPw = strongPassword();
       await call('POST', '/auth/password/reset', { body: { token: new URL(inviteDoc.data.setupLink).searchParams.get('token'), password: docPw } });
-      doctorToken = (await signIn(`doctor.${tag}@e2e.test`, docPw)).token;
+      const docLogin = await call('POST', '/auth/login', { body: { email: `doctor.${tag}@e2e.test`, password: docPw } });
+      check('Auth: doctor signs in with the password alone (no sign-in code)', !!docLogin.data?.accessToken && !docLogin.data?.mfaRequired, `status ${docLogin.status}`);
+      doctorToken = docLogin.data?.accessToken ?? (await signIn(`doctor.${tag}@e2e.test`, docPw)).token;
       doctor2Id = doc2Id;
       const r4 = await req(keys[3] ?? keys[0], { doctorId: doc2Id });
       const forbidden = await call('GET', `/visit-requests/${r4.data?.id}/options`, { token: doctorToken });
@@ -385,34 +405,33 @@ async function main() {
     check('Visit requests: polite automated messages recorded (received, alternatives, declined, confirmed)', ['visit_request_received', 'visit_request_alternatives', 'visit_request_declined', 'appointment_confirmed'].every((t) => tpl.has(t)), [...tpl].filter((t) => t.startsWith('visit') || t === 'appointment_confirmed').join(', '));
   }
 
-  // ── 5c. Patient files: upload by admin/doctor/nurse; view by admin/doctor only ─
+  // ── 5c. Patient files: upload by admin/doctor/front desk; view by admin/doctor only ─
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('E2E-PNG-PAYLOAD-' + tag)]);
   const pdf = Buffer.from(`%PDF-1.4\n% E2E lab report ${tag}\n%%EOF\n`);
-  const nurseInvite = await call('POST', '/staff', { token: admin.token, body: { firstName: 'E2E', lastName: `Nurse ${tag}`, email: `nurse.${tag}@e2e.test`, role: 'NURSE' } });
-  let nurse;
-  if (nurseInvite.data?.setupLink) {
-    const nursePw = strongPassword();
-    await call('POST', '/auth/password/reset', { body: { token: new URL(nurseInvite.data.setupLink).searchParams.get('token'), password: nursePw } });
-    nurse = (await signIn(`nurse.${tag}@e2e.test`, nursePw)).token;
+  const frontDeskInvite = await call('POST', '/staff', { token: admin.token, body: { firstName: 'E2E', lastName: `Front desk ${tag}`, email: `frontdesk.${tag}@e2e.test`, role: 'RECEPTIONIST' } });
+  let frontDesk;
+  if (frontDeskInvite.data?.setupLink) {
+    const frontDeskPw = strongPassword();
+    await call('POST', '/auth/password/reset', { body: { token: new URL(frontDeskInvite.data.setupLink).searchParams.get('token'), password: frontDeskPw } });
+    frontDesk = (await signIn(`frontdesk.${tag}@e2e.test`, frontDeskPw)).token;
   }
-  check('Files: nurse signs in', !!nurse);
-  if (nurse) {
-    const up = await upload(nurse, { patientId: pA.data.id, kind: 'XRAY', description: 'E2E OPG' }, png, 'opg.png', 'image/png');
-    check('Files: nurse uploads an X-ray', up.status === 201 && up.data?.id, `status ${up.status} ${up.data?.message ?? ''}`);
+  check('Files: front desk signs in', !!frontDesk);
+  if (frontDesk) {
+    const up = await upload(frontDesk, { patientId: pA.data.id, kind: 'XRAY', description: 'E2E OPG' }, png, 'opg.png', 'image/png');
+    check('Files: front desk uploads an X-ray', up.status === 201 && up.data?.id, `status ${up.status} ${up.data?.message ?? ''}`);
     check('Files: upload response is a receipt only (no link or content)', up.data && !('url' in up.data) && !('s3Key' in up.data));
-    const nurseList = await call('GET', `/files?patientId=${pA.data.id}`, { token: nurse });
-    check('Files: nurse cannot list patient files (403)', nurseList.status === 403);
-    const nurseOpen = await raw(nurse, `/files/${up.data?.id}/content`);
-    check('Files: nurse cannot open or download a file (403)', nurseOpen.status === 403);
-    const nurseTimeline = await call('GET', `/patients/${pA.data.id}/timeline`, { token: nurse });
-    check('Nurse: cannot read the clinical record/timeline (403)', nurseTimeline.status === 403);
-    check('Nurse: cannot open a patient profile (403)', (await call('GET', `/patients/${pA.data.id}`, { token: nurse })).status === 403);
+    const frontDeskList = await call('GET', `/files?patientId=${pA.data.id}`, { token: frontDesk });
+    check('Files: front desk cannot list patient files (403)', frontDeskList.status === 403);
+    const frontDeskOpen = await raw(frontDesk, `/files/${up.data?.id}/content`);
+    check('Files: front desk cannot open or download a file (403)', frontDeskOpen.status === 403);
+    const frontDeskTimeline = await call('GET', `/patients/${pA.data.id}/timeline`, { token: frontDesk });
+    check('Front desk: cannot read the clinical record/timeline (403)', frontDeskTimeline.status === 403);
 
     const upPdf = await upload(admin.token, { patientId: pA.data.id, kind: 'REPORT' }, pdf, 'cbc.pdf', 'application/pdf');
     check('Files: Super Admin uploads a lab report (PDF)', upPdf.status === 201);
     const fake = await upload(admin.token, { patientId: pA.data.id, kind: 'XRAY' }, Buffer.from('not really an image'), 'x.png', 'image/png');
     check('Files: a non-image disguised as .png is rejected (400)', fake.status === 400, fake.data?.message);
-    if (reception) check('Files: receptionist cannot upload (403)', (await upload(reception, { patientId: pA.data.id, kind: 'XRAY' }, png, 'r.png', 'image/png')).status === 403);
+    if (reception) check('Files: receptionist can upload (front desk, upload-only)', (await upload(reception, { patientId: pA.data.id, kind: 'XRAY' }, png, 'r.png', 'image/png')).status === 201);
     if (patientToken) {
       check('Files: patient cannot upload (403)', (await upload(patientToken, { patientId: pA.data.id, kind: 'XRAY' }, png, 'p.png', 'image/png')).status === 403);
       check('Files: patient cannot list files (403)', (await call('GET', `/files?patientId=${reg.data.user.patientId}`, { token: patientToken })).status === 403);
@@ -425,8 +444,14 @@ async function main() {
     const dl = await raw(admin.token, `/files/${upPdf.data?.id}/content?download=1`);
     check('Files: download is sent as an attachment, never cached', dl.status === 200 && /^attachment/.test(dl.headers.get('content-disposition') ?? '') && /no-store/.test(dl.headers.get('cache-control') ?? ''));
     if (doctorToken) {
-      const docView = await raw(doctorToken, `/files/${upPdf.data?.id}/content`);
-      check('Files: doctor opens the lab report', docView.status === 200 && docView.body.equals(pdf));
+      // A patient with no booking, request, review, plan or note with this doctor.
+      const fresh = await call('POST', '/patients', { token: admin.token, body: { firstName: 'E2E', lastName: `Unassigned ${tag}`, phone: phone(81), gender: 'MALE' } });
+      const freshDoc = await upload(admin.token, { patientId: fresh.data?.id, kind: 'REPORT' }, pdf, 'report.pdf', 'application/pdf');
+      const before = await raw(doctorToken, `/files/${freshDoc.data?.id}/content`);
+      check('Files: a doctor cannot open a file of a patient not assigned to them (403)', before.status === 403, `status ${before.status}`);
+      await assignToDoctor(fresh.data?.id);
+      const docView = await raw(doctorToken, `/files/${freshDoc.data?.id}/content`);
+      check('Files: once the patient is booked with the doctor, the doctor opens the file', docView.status === 200 && docView.body.equals(pdf), `status ${docView.status}`);
     }
     if (process.env.E2E_STORAGE_DIR) {
       const dir = path.join(process.env.E2E_STORAGE_DIR, 'patients', pA.data.id, 'xray');
@@ -437,20 +462,32 @@ async function main() {
   }
 
   // ── 5c-2. Documents: identification, idempotency, archive; patients never see clinical files ─
-  if (nurse && doctorToken && patientToken && patientBToken) {
-    const ident = await call('GET', `/patients/identify?q=${encodeURIComponent(`Alpha ${tag}`)}`, { token: nurse });
+  if (frontDesk && doctorToken && patientToken && patientBToken) {
+    const ident = await call('GET', `/patients/identify?q=${encodeURIComponent(`Alpha ${tag}`)}`, { token: frontDesk });
     const hit = ident.data?.[0] ?? {};
-    check('Nurse: identifies a patient with minimal data only', ident.status === 200 && hit.patientCode && hit.phoneLast4 && !('phone' in hit) && !('email' in hit) && !('dateOfBirth' in hit), JSON.stringify(Object.keys(hit)));
-    check('Nurse: no full patient search (403)', (await call('GET', `/patients/search?q=E2E`, { token: nurse })).status === 403);
-    check('Nurse: no appointment lists or doctor schedules (403)', (await call('GET', '/appointments', { token: nurse })).status === 403 && (await call('GET', '/appointments/day', { token: nurse })).status === 403);
+    check('Front desk: identifies a patient with minimal data only', ident.status === 200 && hit.patientCode && hit.phoneLast4 && !('phone' in hit) && !('email' in hit) && !('dateOfBirth' in hit), JSON.stringify(Object.keys(hit)));
 
     const key = crypto.randomUUID();
-    const first = await upload(nurse, { patientId: pA.data.id, kind: 'CASE_SHEET', uploadKey: key }, pdf, 'case-sheet.pdf', 'application/pdf');
-    const again = await upload(nurse, { patientId: pA.data.id, kind: 'CASE_SHEET', uploadKey: key }, pdf, 'case-sheet.pdf', 'application/pdf');
+    const first = await upload(frontDesk, { patientId: pA.data.id, kind: 'CASE_SHEET', uploadKey: key }, pdf, 'case-sheet.pdf', 'application/pdf');
+    const again = await upload(frontDesk, { patientId: pA.data.id, kind: 'CASE_SHEET', uploadKey: key }, pdf, 'case-sheet.pdf', 'application/pdf');
     check('Documents: a repeated submission returns the same record (no duplicate)', first.status === 201 && again.status === 201 && first.data?.id === again.data?.id && again.data?.duplicate === true);
-    const receipts = await call('GET', `/files/uploads/mine?patientId=${pA.data.id}`, { token: nurse });
+    const receipts = await call('GET', `/files/uploads/mine?patientId=${pA.data.id}`, { token: frontDesk });
     const rec = receipts.data?.find?.((r) => r.id === first.data?.id) ?? {};
-    check('Nurse: sees upload metadata to verify it, nothing more', receipts.status === 200 && rec.fileName === 'case-sheet.pdf' && !('s3Key' in rec) && !('sha256' in rec), JSON.stringify(Object.keys(rec)));
+    check('Front desk: sees upload metadata to verify it, nothing more', receipts.status === 200 && rec.fileName === 'case-sheet.pdf' && !('s3Key' in rec) && !('sha256' in rec), JSON.stringify(Object.keys(rec)));
+    // Deleting a mistaken upload: only the uploader, within the delete window.
+    const oops = await upload(frontDesk, { patientId: pA.data.id, kind: 'OTHER', description: 'E2E wrong file' }, pdf, 'wrong.pdf', 'application/pdf');
+    check('Documents: a fresh upload can be deleted by its uploader', oops.status === 201 && oops.data?.canDelete === true);
+    check('Documents: someone else cannot delete it (403)', (await call('DELETE', `/files/${oops.data?.id}`, { token: doctorToken })).status === 403);
+    const removed = await call('DELETE', `/files/${oops.data?.id}`, { token: frontDesk });
+    const afterRemove = await call('GET', `/files/uploads/mine?patientId=${pA.data.id}`, { token: frontDesk });
+    check('Documents: the uploader deletes it and it disappears', removed.status === 200 && !afterRemove.data?.some?.((r) => r.id === oops.data?.id), `status ${removed.status}`);
+    check('Documents: a deleted file cannot be opened (404)', (await raw(admin.token, `/files/${oops.data?.id}/content`)).status === 404);
+
+    // Front desk invoices: create and issue, but not void.
+    const deskInv = await call('POST', '/billing/invoices', { token: frontDesk, body: { patientId: pA.data.id, issue: true, items: [{ description: 'E2E front-desk consultation', quantity: 1, unitPricePaise: 50000, gstRate: 0 }] } });
+    check('Billing: receptionist creates and issues an invoice', deskInv.status === 201 && deskInv.data?.status === 'ISSUED', `status ${deskInv.status} ${deskInv.data?.message ?? ''}`);
+    check('Billing: receptionist cannot void an invoice (403)', (await call('POST', `/billing/invoices/${deskInv.data?.id}/void`, { token: frontDesk, body: { reason: 'E2E test' } })).status === 403);
+
     check('Documents: there is no "release to patient" route any more (404)', (await call('POST', `/files/${first.data?.id}/release`, { token: admin.token, body: { release: true } })).status === 404);
 
     const pid = reg.data.user.patientId;
@@ -484,7 +521,7 @@ async function main() {
     const past = await call('POST', '/me/visit-requests', { token: patientToken, body: { serviceId: svcOnline?.id, date: yesterday, period: 'MORNING' } });
     check('Booking: a past date is rejected by the server (400)', past.status === 400, past.data?.message);
   } else {
-    check('Documents/security section ran', false, 'missing nurse/doctor/patient tokens');
+    check('Documents/security section ran', false, 'missing front desk/doctor/patient tokens');
   }
 
   // ── 5c-3. Phone lookup (Super Admin / Doctor only) ─────────────────────────
@@ -497,12 +534,15 @@ async function main() {
     const viaSpaced = await call('GET', `/patients/lookup?phone=${encodeURIComponent(spaced)}`, { token: admin.token });
     check('Lookup: Super Admin finds a patient by phone in any format', viaSpaced.status === 200 && viaSpaced.data?.query === e164 && viaSpaced.data.patients.some((x) => x.id === made.data?.id), `${viaSpaced.status} ${viaSpaced.data?.query}`);
     if (doctorToken) {
+      const hidden = await call('GET', `/patients/lookup?phone=${encodeURIComponent(digits)}`, { token: doctorToken });
+      check('Lookup: a doctor does not see patients who are not assigned to them', hidden.status === 200 && !hidden.data.patients.some((x) => x.id === made.data?.id));
+      await assignToDoctor(made.data?.id);
       const viaDoc = await call('GET', `/patients/lookup?phone=${encodeURIComponent(digits)}`, { token: doctorToken });
-      check('Lookup: Doctor finds the same patient and gets profile summary fields', viaDoc.status === 200 && viaDoc.data.patients[0]?.patientCode === made.data?.patientCode && 'visits' in viaDoc.data.patients[0]);
+      check('Lookup: Doctor finds an assigned patient and gets profile summary fields', viaDoc.status === 200 && viaDoc.data.patients[0]?.patientCode === made.data?.patientCode && 'visits' in viaDoc.data.patients[0]);
     }
     const family = await call('GET', `/patients/lookup?phone=${encodeURIComponent(phone(1))}`, { token: admin.token });
     check('Lookup: family members sharing a number are listed separately (never merged)', family.data?.patients?.length >= 2 && new Set(family.data.patients.map((x) => x.patientCode)).size === family.data.patients.length, `${family.data?.patients?.length} results`);
-    if (nurse) check('Security: nurse cannot use clinical phone lookup (403)', (await call('GET', `/patients/lookup?phone=${digits}`, { token: nurse })).status === 403);
+    if (frontDesk) check('Security: front desk cannot use clinical phone lookup (403)', (await call('GET', `/patients/lookup?phone=${digits}`, { token: frontDesk })).status === 403);
     if (patientToken) check('Security: patient cannot look up patients (403)', (await call('GET', `/patients/lookup?phone=${digits}`, { token: patientToken })).status === 403);
     check('Security: unauthenticated lookup refused (401)', (await call('GET', `/patients/lookup?phone=${digits}`)).status === 401);
     const bad = await call('GET', `/patients/lookup?phone=${encodeURIComponent('hello')}`, { token: admin.token });
@@ -703,19 +743,19 @@ async function main() {
   }
 
   // ── 5g. Follow-up reviews: clinic schedules; patient sees them once a doctor is assigned and sets a reminder ─
-  if (nurse && doctorToken && docId && patientToken && patientBToken) {
+  if (frontDesk && doctorToken && docId && patientToken && patientBToken) {
     const pid = reg.data.user.patientId;
     const plus = (d) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10);
     const istAt = (dateISO, hhmm) => new Date(`${dateISO}T${hhmm}:00+05:30`).toISOString();
 
-    const created = await call('POST', '/reviews', { token: nurse, body: { patientId: pid, reviewDate: plus(10), period: 'MORNING', purpose: 'E2E healing check' } });
-    check('Reviews: nurse schedules a review', created.status === 201 && created.data?.status === 'SCHEDULED' && created.data?.doctor === null, `status ${created.status} ${created.data?.message ?? ''}`);
-    check('Reviews: nurse sees identification-level patient data only', created.data && !('phone' in created.data.patient) && !('email' in created.data.patient), JSON.stringify(Object.keys(created.data?.patient ?? {})));
+    const created = await call('POST', '/reviews', { token: frontDesk, body: { patientId: pid, reviewDate: plus(10), period: 'MORNING', purpose: 'E2E healing check' } });
+    check('Reviews: front desk schedules a review', created.status === 201 && created.data?.status === 'SCHEDULED' && created.data?.doctor === null, `status ${created.status} ${created.data?.message ?? ''}`);
+    check('Reviews: front desk sees identification-level patient data only', created.data && !('phone' in created.data.patient) && !('email' in created.data.patient), JSON.stringify(Object.keys(created.data?.patient ?? {})));
     const rid = created.data?.id;
     check('Reviews: hidden from the patient until a doctor is assigned', !(await call('GET', '/me/reviews', { token: patientToken })).data?.some?.((r) => r.id === rid));
 
-    const assigned = await call('PATCH', `/reviews/${rid}`, { token: nurse, body: { doctorId: docId } });
-    check('Reviews: nurse assigns the doctor', assigned.status === 200 && assigned.data?.doctor?.id === docId, `status ${assigned.status} ${assigned.data?.message ?? ''}`);
+    const assigned = await call('PATCH', `/reviews/${rid}`, { token: frontDesk, body: { doctorId: docId } });
+    check('Reviews: front desk assigns the doctor', assigned.status === 200 && assigned.data?.doctor?.id === docId, `status ${assigned.status} ${assigned.data?.message ?? ''}`);
     const mine = await call('GET', '/me/reviews', { token: patientToken });
     const seen = mine.data?.find?.((r) => r.id === rid);
     check('Reviews: patient now sees it with the doctor and date', mine.status === 200 && seen?.doctor && seen.reviewDate === plus(10) && seen.period === 'MORNING');
@@ -748,7 +788,7 @@ async function main() {
     }
 
     // Delivery: a reminder due now goes out exactly once (in-app first), however often the job runs.
-    await call('PUT', `/reviews/${rid}/reminder`, { token: nurse, body: { remindAt: new Date(Date.now() + 2_500).toISOString() } });
+    await call('PUT', `/reviews/${rid}/reminder`, { token: frontDesk, body: { remindAt: new Date(Date.now() + 2_500).toISOString() } });
     await sleep(3_200);
     const run1 = await call('POST', '/ops/notifications/run', { token: admin.token });
     const run2 = await call('POST', '/ops/notifications/run', { token: admin.token });
@@ -762,13 +802,13 @@ async function main() {
     check('Reviews: the doctor marks it done', done.status === 201 && done.data?.status === 'COMPLETED');
     check('Reviews: a completed review cannot be changed (409)', (await call('PATCH', `/reviews/${rid}`, { token: admin.token, body: { reviewDate: plus(20) } })).status === 409);
     const c2 = await call('POST', '/reviews', { token: admin.token, body: { patientId: pid, reviewDate: plus(30), doctorId: docId, purpose: 'E2E cancel test' } });
-    const cancelled = await call('POST', `/reviews/${c2.data?.id}/cancel`, { token: nurse, body: { reason: 'E2E — not needed' } });
+    const cancelled = await call('POST', `/reviews/${c2.data?.id}/cancel`, { token: frontDesk, body: { reason: 'E2E — not needed' } });
     check('Reviews: cancelled with a reason; the patient is told politely', cancelled.status === 201 && cancelled.data?.status === 'CANCELLED' && (await call('GET', '/inbox?take=50', { token: patientToken })).data?.some?.((n) => n.type === 'review.cancelled'));
     check('Reviews: cancelled reviews leave the patient list', !(await call('GET', '/me/reviews', { token: patientToken })).data?.some?.((r) => r.id === c2.data?.id));
     const audit = await call('GET', '/audit?action=review.create&pageSize=5', { token: admin.token });
     check('Reviews: every change is audited', audit.data?.items?.length >= 1);
   } else {
-    check('Reviews section ran', false, 'missing nurse/doctor/patient tokens');
+    check('Reviews section ran', false, 'missing front desk/doctor/patient tokens');
   }
 
   // ── 6. Billing ───────────────────────────────────────────────────────────
@@ -836,6 +876,95 @@ async function main() {
       }
     } finally {
       await prisma.$disconnect();
+    }
+  }
+
+  // ── 10b. Mandatory security tests ────────────────────────────────────────
+  {
+    // Dentists cannot access unauthorised patient records; manipulated ids don't bypass authorisation.
+    const stranger = await call('POST', '/patients', { token: admin.token, body: { firstName: 'E2E', lastName: `Stranger ${tag}`, phone: phone(80), gender: 'FEMALE' } });
+    const sid = stranger.data?.id;
+    if (doctorToken && sid) {
+      for (const [label, p] of [['profile', `/patients/${sid}`], ['clinical timeline', `/patients/${sid}/timeline`], ['dental chart', `/patients/${sid}/chart`], ['treatment plans', `/patients/${sid}/treatment-plans`], ['prescriptions', `/patients/${sid}/prescriptions`], ['files', `/files?patientId=${sid}`]]) {
+        check(`Security: a doctor cannot open an unassigned patient's ${label} (403)`, (await call('GET', p, { token: doctorToken })).status === 403);
+      }
+      check('Security: a doctor cannot write notes for an unassigned patient (403)', (await call('POST', `/patients/${sid}/notes`, { token: doctorToken, body: { subjective: 'E2E', objective: 'E2E', assessment: 'E2E', plan: 'E2E' } })).status === 403);
+      const search = await call('GET', `/patients/search?q=${encodeURIComponent(`Stranger ${tag}`)}`, { token: doctorToken });
+      check('Security: unassigned patients do not appear in a doctor’s search', search.status === 200 && !search.data.some((x) => x.id === sid));
+      const denied = await call('GET', `/audit?action=security.access_denied&pageSize=50`, { token: admin.token });
+      check('Security: refused record access is audited', denied.data?.items?.some((a) => a.entityId === sid));
+    }
+    if (patientToken && sid) {
+      check('Security: a patient cannot open another patient by changing the id (403)', [403, 404].includes((await call('GET', `/patients/${sid}`, { token: patientToken })).status));
+      check('Security: a patient cannot read another patient’s treatment plans (403)', (await call('GET', `/patients/${sid}/treatment-plans`, { token: patientToken })).status === 403);
+    }
+    // Receptionists cannot access restricted clinical information.
+    // (the first receptionist was suspended in an earlier check, so the second one is used here)
+    if (frontDesk && sid) {
+      for (const [label, p] of [['clinical timeline', `/patients/${sid}/timeline`], ['dental chart', `/patients/${sid}/chart`], ['prescriptions', `/patients/${sid}/prescriptions`], ['files', `/files?patientId=${sid}`], ['global clinical search', '/search?q=E2E']]) {
+        check(`Security: a receptionist cannot read the ${label} (403)`, (await call('GET', p, { token: frontDesk })).status === 403);
+      }
+    }
+    // Unauthenticated users cannot access protected APIs.
+    for (const p of ['/patients', `/patients/${sid}`, '/billing/invoices', '/files?patientId=x', '/audit', '/staff', '/me/dashboard', '/recovery/session', '/ai/portal-assistant/status']) {
+      check(`Security: unauthenticated ${p.split('?')[0]} refused (401)`, (await call('GET', p)).status === 401);
+    }
+    const fakeGoogle = await call('POST', '/auth/google', { body: { credential: 'eyJhbGciOiJSUzI1NiJ9.' + 'x'.repeat(150) + '.forged' } });
+    check('Security: a forged Google sign-in token is refused', [401, 503].includes(fakeGoogle.status) && !fakeGoogle.data?.accessToken, `status ${fakeGoogle.status}`);
+    // (on the test doctor: a reset ends that person's sessions, and the doctor's session isn't needed after this)
+    if (inviteDoc.data?.id) {
+      const unlocked = await call('POST', `/staff/${inviteDoc.data.id}/unlock`, { token: admin.token });
+      check('Staff: Super Admin can unlock a staff account', unlocked.status === 201 && unlocked.data?.lockedUntil === null, `status ${unlocked.status}`);
+      const resetLink = await call('POST', `/staff/${inviteDoc.data.id}/password-reset`, { token: admin.token });
+      check('Staff: Super Admin can send a password reset link', resetLink.status === 201 && resetLink.data?.sent === true, `status ${resetLink.status}`);
+      if (frontDesk) check('RBAC: a receptionist cannot reset other staff passwords (403)', (await call('POST', `/staff/${inviteDoc.data.id}/password-reset`, { token: frontDesk })).status === 403);
+    }
+    check('Security: a forged token is refused (401)', (await call('GET', '/patients', { token: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4Iiwicm9sZSI6IlNVUEVSX0FETUlOIn0.forged' })).status === 401);
+
+    // Malicious uploads are rejected (content is checked by its bytes, not its name or type).
+    const html = Buffer.from('<html><script>alert(document.cookie)</script></html>');
+    const exe = Buffer.concat([Buffer.from('MZ'), randomBytes(64)]);
+    const eicar = Buffer.from('X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*');
+    for (const [label, bytes, name, type] of [['HTML disguised as an X-ray', html, 'xray.png', 'image/png'], ['a Windows program disguised as a PDF', exe, 'report.pdf', 'application/pdf'], ['the EICAR test virus', eicar, 'eicar.pdf', 'application/pdf']]) {
+      const r = await upload(admin.token, { patientId: pA.data.id, kind: 'REPORT' }, bytes, name, type);
+      check(`Security: upload of ${label} rejected`, r.status === 400, `status ${r.status} ${r.data?.message ?? ''}`);
+    }
+
+    // Invalid webhooks are rejected.
+    const fakeWa = await fetch(`${API}/webhooks/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) }, body: JSON.stringify({ entry: [] }) });
+    check('Security: WhatsApp webhook with a forged signature rejected (403)', fakeWa.status === 403);
+    const noSigWa = await fetch(`${API}/webhooks/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    check('Security: WhatsApp webhook without a signature rejected (403)', noSigWa.status === 403);
+    const fakeRzp = await fetch(`${API}/billing/webhooks/razorpay`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-razorpay-signature': 'f'.repeat(64) }, body: JSON.stringify({ event: 'payment.captured' }) });
+    check('Security: Razorpay webhook with a forged signature rejected (403)', fakeRzp.status === 403);
+
+    // Revoked sessions cannot access resources (sign-out cuts off the access token at once).
+    if (frontDesk) {
+      check('Session: access token works before sign-out', (await call('GET', '/inbox?take=1', { token: frontDesk })).status === 200);
+      await call('POST', '/auth/logout', { token: frontDesk });
+      check('Security: a signed-out session’s access token is refused (401)', (await call('GET', '/inbox?take=1', { token: frontDesk })).status === 401);
+    }
+
+    // Sensitive information is not exposed in API responses.
+    const staffList = await call('GET', '/staff', { token: admin.token });
+    const staffJson = JSON.stringify(staffList.data ?? []);
+    check('Security: staff list never contains password hashes, MFA secrets or recovery codes', staffList.status === 200 && !/passwordHash|mfaSecret|mfaRecovery|\$argon2/.test(staffJson));
+    const me = await call('GET', '/auth/me', { token: admin.token });
+    check('Security: /auth/me exposes no secrets', !/passwordHash|mfaSecret|\$argon2/.test(JSON.stringify(me.data ?? {})));
+    const bad = await call('POST', '/patients', { token: admin.token, body: { firstName: '', phone: 'x'.repeat(5000) } });
+    check('Security: validation errors list fields only (no stack, no SQL)', bad.status === 400 && !/stack|prisma|SELECT|node_modules/i.test(JSON.stringify(bad.data)));
+    const notFound = await call('GET', '/patients/does-not-exist', { token: admin.token });
+    check('Security: unknown records give a plain 404 (no internals)', notFound.status === 404 && !/stack|prisma|node_modules/i.test(JSON.stringify(notFound.data)));
+    const fileList = await call('GET', `/files?patientId=${pA.data.id}`, { token: admin.token });
+    check('Security: file listings never expose storage keys or hashes', fileList.status === 200 && !/s3Key|sha256/.test(JSON.stringify(fileList.data)));
+    const headers = (await fetch(`${API}/health/live`)).headers;
+    check('Security: API sends hardened headers (no X-Powered-By, nosniff, no-store)', !headers.get('x-powered-by') && headers.get('x-content-type-options') === 'nosniff' && /no-store/.test(headers.get('cache-control') ?? ''));
+
+    // Rate limits work on search, too (60 a minute per user).
+    {
+      let searchLimited = false;
+      for (let i = 0; i < 70 && !searchLimited; i++) searchLimited = (await call('GET', '/patients/search?q=E2E', { token: admin.token })).status === 429;
+      check('Security: patient search is rate limited per user (429)', searchLimited);
     }
   }
 

@@ -66,21 +66,29 @@ The web client performs a **single-flight** refresh: concurrent 401s share one r
 
 ## RBAC matrix
 
-| Permission | Super Admin | Doctor | Receptionist | Nurse | Finance | Patient |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|
-| Register / update patients | ✓ | update | ✓ | | | |
-| Search patients | ✓ | ✓ | ✓ | ✓ | ✓ | |
-| Read clinical record | ✓ | ✓ | | ✓ | | own |
-| Write notes / diagnoses / plans / Rx | ✓ | ✓ | | | | |
-| Upload files | ✓ | ✓ | ✓ | ✓ | | |
-| Approve / reject bookings | ✓ | | ✓ | | | |
-| Reschedule / cancel | ✓ | resched. | ✓ | | | own |
-| Check-in / waiting room | ✓ | ✓ | ✓ | ✓ | | |
-| Schedule management | ✓ | | | | | |
-| Billing read / write | ✓ | read | read | | ✓ | own |
-| Record payments | ✓ | | ✓ | | ✓ | pay own |
-| Refunds, finance reports | ✓ | | | | ✓ | |
-| Analytics | ✓ | | | | ✓ | |
-| Users, services, doctors, content, AI marketing, audit | ✓ | | | | | |
+Staff roles offered: **Super Admin, Doctor, Receptionist** (`ASSIGNABLE_STAFF_ROLES`). Clinic Admin, Nurse and Finance are
+no longer offered for new staff or role changes; any existing account with one of them keeps working (with its sign-in code)
+until a Super Admin deactivates it or moves it to one of the three.
+
+| Permission | Super Admin | Doctor | Receptionist | Patient |
+|---|:-:|:-:|:-:|:-:|
+| Register / update patients | ✓ | update | ✓ | |
+| Search patients | ✓ | ✓ | ✓ | |
+| Read clinical record | ✓ | ✓ | | |
+| Write notes / diagnoses / plans / Rx | ✓ | ✓ | | |
+| Upload files | ✓ | ✓ | ✓ (can't open them) | |
+| Open / download / archive files | ✓ | ✓ | | |
+| Delete own upload (within 24 h) | ✓ | ✓ | ✓ | |
+| Approve / reject / reschedule / cancel bookings | ✓ | own diary | ✓ | own |
+| Check-in / waiting room | ✓ | ✓ | ✓ | |
+| Follow-up reviews | ✓ | ✓ | ✓ | own |
+| Schedule management | ✓ | | | |
+| Billing read | ✓ | ✓ | ✓ | |
+| Create / issue invoices | ✓ | | ✓ | |
+| Record payments | ✓ | | ✓ | |
+| Void invoices, refunds, EMI, finance reports | ✓ | | | |
+| Analytics | ✓ | | | |
+| Revenue Recovery | ✓ | ✓ | ✓ | |
+| Users, services, doctors, content, AI marketing, audit | ✓ | | | |
 
 Source: [`packages/shared/src/rbac.ts`](../packages/shared/src/rbac.ts). Patients are additionally restricted by **object-level** checks.

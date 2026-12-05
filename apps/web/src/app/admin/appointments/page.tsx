@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { AppointmentActions, RiskPill } from '@/components/admin/appointment-actions';
+import { PendingRequestsBanner } from '@/components/admin/pending-requests-banner';
 import { PageTitle, statusTone } from '@/components/admin/shell';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, EmptyState, Skeleton } from '@/components/ui/primitives';
@@ -50,6 +51,7 @@ function AppointmentsInner() {
           )
         }
       />
+      <PendingRequestsBanner />
       <div className="mb-6 flex flex-wrap gap-2" role="tablist">
         {TABS.map((t) => (
           <button

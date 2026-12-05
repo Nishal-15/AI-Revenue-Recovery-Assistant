@@ -8,6 +8,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { JwtService } from '@nestjs/jwt';
 import { canAll, mfaRequiredFor, type Permission } from '@aesthetiq/shared';
 import type { Request } from 'express';
@@ -19,6 +20,8 @@ import { REDIS } from '../redis/redis.module';
 
 /** Redis key: access tokens issued at or before this time (ms) are no longer accepted for the user. */
 export const revokedBeforeKey = (userId: string) => `auth:revoked-before:${userId}`;
+/** A signed-out (or stolen-and-revoked) session: its access tokens stop working at once. */
+export const revokedSessionKey = (sessionId: string) => `auth:revoked-session:${sessionId}`;
 
 /**
  * Global authentication guard. Verifies the bearer access token (HS256, 15 min)
@@ -65,6 +68,10 @@ export class JwtAuthGuard implements CanActivate {
         if (isPublic) return true;
         throw new UnauthorizedException('Your access has changed. Please sign in again.');
       }
+      if (claims.sid && (await this.redis.exists(revokedSessionKey(claims.sid)).catch(() => 0))) {
+        if (isPublic) return true;
+        throw new UnauthorizedException('You have signed out. Please sign in again.');
+      }
     }
 
     req.user = {
@@ -100,5 +107,19 @@ export class PermissionsGuard implements CanActivate {
       throw new ForbiddenException('You do not have permission to perform this action');
     }
     return true;
+  }
+}
+
+/**
+ * Rate limits per signed-in user, or per IP address for anonymous requests. Runs after
+ * JwtAuthGuard so the user id comes from a verified token: a forged token can neither borrow
+ * another person's quota nor escape the IP limit. Route limits are set with @Throttle; the store is
+ * Redis (Upstash in production), so limits hold across every API instance.
+ */
+@Injectable()
+export class AppThrottlerGuard extends ThrottlerGuard {
+  protected override async getTracker(req: Record<string, unknown>): Promise<string> {
+    const user = (req as { user?: AuthUser }).user;
+    return user ? `user:${user.id}` : `ip:${(req as { ip?: string }).ip ?? 'unknown'}`;
   }
 }

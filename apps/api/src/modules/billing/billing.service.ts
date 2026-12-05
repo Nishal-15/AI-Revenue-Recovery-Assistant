@@ -14,7 +14,7 @@ import {
 } from '@aesthetiq/shared';
 import { Prisma, type PaymentMethod } from '@prisma/client';
 import type { z } from 'zod';
-import { assertPatientAccess } from '../../common/access';
+import { PatientAccessService } from '../../common/patient-access';
 import type { AuthUser } from '../../common/auth-user';
 import { env } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -38,6 +38,7 @@ export class BillingService {
     private readonly razorpay: RazorpayClient,
     private readonly pdf: PdfService,
     private readonly events: EventEmitter2,
+    private readonly access: PatientAccessService,
   ) {}
 
   /** Consecutive per-financial-year numbering via atomic UPSERT (GST Rule 46). */
@@ -146,7 +147,7 @@ export class BillingService {
   async get(id: string, actor: AuthUser) {
     const inv = await this.prisma.invoice.findUnique({ where: { id }, include: invoiceInclude });
     if (!inv) throw new NotFoundException();
-    assertPatientAccess(actor, inv.patientId);
+    await this.access.assert(actor, inv.patientId);
     if (actor.role === 'PATIENT' && inv.status === 'DRAFT') throw new NotFoundException();
     return { ...inv, balancePaise: inv.totalPaise - inv.amountPaidPaise + inv.amountRefundedPaise };
   }
@@ -271,7 +272,7 @@ export class BillingService {
     }
     const p = await this.prisma.payment.findUnique({ where: { gatewayOrderId: body.orderId }, include: { invoice: true } });
     if (!p) throw new NotFoundException();
-    assertPatientAccess(actor, p.invoice.patientId);
+    await this.access.assert(actor, p.invoice.patientId);
     return this.confirmGatewayPayment(body.orderId, body.paymentId);
   }
 

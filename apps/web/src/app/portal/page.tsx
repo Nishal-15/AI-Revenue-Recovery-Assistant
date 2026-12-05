@@ -10,6 +10,7 @@ import { useApiQuery } from '@/lib/api/hooks';
 import type { AppointmentDTO, MyReviewDTO } from '@/lib/api/types';
 import { site } from '@/lib/site-config';
 import { fmtDate, fmtDateTime } from '@/lib/utils';
+import { requestDay, requestStatus, useOpenRequests } from '@/components/portal/open-request-note';
 import { useAuth } from '@/stores/auth-store';
 
 interface Dashboard {
@@ -24,6 +25,7 @@ export default function PortalHome() {
   const q = useApiQuery<Dashboard>(['me', 'dashboard'], '/me/dashboard');
   const d = q.data;
   const next = d?.upcoming[0];
+  const openRequest = useOpenRequests()[0];
   return (
     <>
       <div className="mb-10 flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
@@ -59,6 +61,18 @@ export default function PortalHome() {
                     <Badge tone="dark">{next.status === 'PENDING' ? 'Awaiting confirmation' : 'Confirmed'}</Badge>
                     <span className="font-mono text-xs text-porcelain-200/60">{next.reference}</span>
                   </div>
+                </>
+              ) : openRequest ? (
+                <>
+                  <p className="mt-3 font-display text-4xl">{requestDay(openRequest)}</p>
+                  <p className="mt-2 text-porcelain-200/75">{openRequest.service.name}</p>
+                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <Badge tone="dark">{requestStatus(openRequest)}</Badge>
+                    <span className="font-mono text-xs text-porcelain-200/60">{openRequest.reference}</span>
+                  </div>
+                  <Link href="/portal/appointments" className="mt-4 inline-block text-sm text-champagne-300 hover:underline">
+                    See it in My appointments
+                  </Link>
                 </>
               ) : (
                 <>

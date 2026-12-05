@@ -54,7 +54,7 @@ export function useApiMutation<TBody, TResult = unknown>(
  * (All data is fetched with the access token, so the server enforces access
  * regardless — this guard only improves UX.)
  */
-export function useRequireSession(area: 'portal' | 'admin' | 'doctor' | 'nurse') {
+export function useRequireSession(area: 'portal' | 'admin' | 'reception' | 'doctor' | 'nurse') {
   const router = useRouter();
   const { status, user, setStatus } = useAuth();
 

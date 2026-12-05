@@ -1,14 +1,14 @@
 'use client';
 
-import { FILE_KIND_LABELS, MAX_UPLOAD_BYTES, UPLOADABLE_FILE_KINDS } from '@aesthetiq/shared';
+import { FILE_KIND_LABELS, MAX_UPLOAD_BYTES, UPLOAD_DELETE_WINDOW_HOURS, UPLOADABLE_FILE_KINDS } from '@aesthetiq/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, ClipboardList, FileImage, FileSignature, FileText, FlaskConical, Lock, NotebookPen, Pill, Radiation, ScanLine, Upload, XCircle } from 'lucide-react';
+import { CheckCircle2, ClipboardList, FileImage, FileSignature, FileText, FlaskConical, Lock, NotebookPen, Pill, Radiation, ScanLine, Trash2, Upload, XCircle } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { PatientPicker } from '@/components/admin/patient-picker';
 import { Badge } from '@/components/ui/primitives';
 import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/primitives';
-import { ApiError, uploadForm } from '@/lib/api/client';
+import { api, ApiError, uploadForm } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/hooks';
 import type { PatientSummary, UploadReceiptDTO } from '@/lib/api/types';
 import { cn, fmtDateTime } from '@/lib/utils';
@@ -32,8 +32,10 @@ interface Item {
   name: string;
   size: number;
   kind: Kind;
-  status: 'uploading' | 'done' | 'error';
+  status: 'uploading' | 'done' | 'error' | 'deleted';
   message?: string;
+  /** The stored file, once the API has confirmed it (absent when it can no longer be deleted). */
+  fileId?: string;
 }
 
 /**
@@ -70,8 +72,8 @@ export function FileUploader({ patient: fixedPatient, canView, identify }: { pat
       if (description.trim()) form.append('description', description.trim());
       form.append('file', file);
       try {
-        await uploadForm<UploadReceiptDTO>('/files', form);
-        setItems((xs) => xs.map((x) => (x.key === key ? { ...x, status: 'done' } : x)));
+        const receipt = await uploadForm<UploadReceiptDTO>('/files', form);
+        setItems((xs) => xs.map((x) => (x.key === key ? { ...x, status: 'done', fileId: receipt.canDelete === false ? undefined : receipt.id } : x)));
       } catch (err) {
         setItems((xs) => xs.map((x) => (x.key === key ? { ...x, status: 'error', message: err instanceof ApiError ? err.message : 'Upload failed — nothing was saved. Please try again.' } : x)));
       }
@@ -160,11 +162,25 @@ export function FileUploader({ patient: fixedPatient, canView, identify }: { pat
               {i.status === 'done' && <CheckCircle2 className="size-5 shrink-0 text-[#006300]" aria-label="Uploaded" />}
               {i.status === 'error' && <XCircle className="size-5 shrink-0 text-danger" aria-label="Failed" />}
               {i.status === 'uploading' && <span className="size-5 shrink-0 animate-spin rounded-full border-2 border-champagne-500 border-t-transparent" aria-label="Uploading" />}
-              <span className="min-w-0 flex-1 truncate text-ink-800">{i.name}</span>
+              {i.status === 'deleted' && <Trash2 className="size-5 shrink-0 text-ink-400" aria-label="Deleted" />}
+              <span className={cn('min-w-0 flex-1 truncate', i.status === 'deleted' ? 'text-ink-400 line-through' : 'text-ink-800')}>{i.name}</span>
               <span className="text-xs text-ink-400">{(i.size / 1024 / 1024).toFixed(1)} MB</span>
               <span className={cn('text-xs', i.status === 'error' ? 'text-danger' : 'text-ink-500')}>
-                {i.status === 'done' ? `Saved as ${FILE_KIND_LABELS[i.kind]}${canView ? '' : ' — available to doctors'}` : i.status === 'error' ? i.message : 'Uploading and checking…'}
+                {i.status === 'done'
+                  ? `Saved as ${FILE_KIND_LABELS[i.kind]}${canView ? '' : ' — available to doctors'}`
+                  : i.status === 'error'
+                    ? i.message
+                    : i.status === 'deleted'
+                      ? 'Deleted'
+                      : 'Uploading and checking…'}
               </span>
+              {i.status === 'done' && i.fileId && (
+                <DeleteUploadButton
+                  fileId={i.fileId}
+                  fileName={i.name}
+                  onDeleted={() => setItems((xs) => xs.map((x) => (x.key === i.key ? { ...x, status: 'deleted' } : x)))}
+                />
+              )}
             </li>
           ))}
         </ul>
@@ -181,15 +197,73 @@ export function FileUploader({ patient: fixedPatient, canView, identify }: { pat
                 <Badge tone="neutral">{FILE_KIND_LABELS[r.kind]}</Badge>
                 <span className="text-xs text-ink-400">{fmtDateTime(r.createdAt)}</span>
                 <span className="text-xs text-[#006300]">{r.scanStatus === 'CLEAN' ? 'Stored' : r.scanStatus}</span>
+                {r.canDelete && (
+                  <DeleteUploadButton
+                    fileId={r.id}
+                    fileName={r.fileName}
+                    onDeleted={() => setItems((xs) => xs.map((x) => (x.fileId === r.id ? { ...x, status: 'deleted' } : x)))}
+                  />
+                )}
               </li>
             ))}
           </ul>
           <p className="mt-3 flex items-start gap-2 rounded-xl bg-porcelain-100 p-3 text-xs text-ink-500">
             <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-            You can confirm what was uploaded, but not open or download it. Doctors and the Super Admin review the documents.
+            You can confirm what was uploaded, but not open or download it. Doctors and the Super Admin review the documents. Uploaded the
+            wrong file? You can delete it within {UPLOAD_DELETE_WINDOW_HOURS} hours.
           </p>
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Two-step delete for the uploader's own recent upload ("Delete" → "Delete file?" Delete / Keep).
+ * The API enforces who and how long; after that, a doctor or the Super Admin archives instead.
+ */
+export function DeleteUploadButton({ fileId, fileName, onDeleted }: { fileId: string; fileName: string; onDeleted?: () => void }) {
+  const qc = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  async function remove() {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.del(`/files/${fileId}`);
+      onDeleted?.();
+      setConfirming(false);
+      await Promise.all([qc.invalidateQueries({ queryKey: ['patient-files'] }), qc.invalidateQueries({ queryKey: ['my-uploads'] })]);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not delete the file');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!confirming) {
+    return (
+      <Button size="sm" variant="ghost" onClick={() => setConfirming(true)} aria-label={`Delete ${fileName}`} title="Delete">
+        <Trash2 />
+      </Button>
+    );
+  }
+  return (
+    <span className="flex flex-wrap items-center gap-2" role="group" aria-label={`Delete ${fileName}?`}>
+      <span className="text-xs text-ink-600">Delete file?</span>
+      <Button size="sm" variant="danger" loading={busy} onClick={() => void remove()}>
+        Delete
+      </Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
+        Keep
+      </Button>
+      {error && (
+        <span className="w-full text-xs text-danger" role="alert">
+          {error}
+        </span>
+      )}
+    </span>
   );
 }

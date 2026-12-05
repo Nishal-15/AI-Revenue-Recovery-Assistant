@@ -14,7 +14,8 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { canManageRole, createStaffSchema, STAFF_ROLES, type Role } from '@aesthetiq/shared';
+import { Throttle } from '@nestjs/throttler';
+import { canManageRole, createStaffSchema, isAssignableStaffRole, STAFF_ROLES, type Role } from '@aesthetiq/shared';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { AuthUser } from '../../common/auth-user';
@@ -43,7 +44,7 @@ const shiftSchema = z.object({ startsAt: z.iso.datetime(), endsAt: z.iso.datetim
 
 const staffSelect = {
   id: true, email: true, phone: true, firstName: true, lastName: true, role: true, status: true,
-  mfaEnabled: true, lastLoginAt: true, createdAt: true,
+  mfaEnabled: true, lastLoginAt: true, createdAt: true, lockedUntil: true, failedLoginCount: true,
   staffProfile: { select: { department: true, designation: true, employeeCode: true } },
   doctor: { select: { id: true, slug: true, specialization: true } },
 } as const;
@@ -145,6 +146,7 @@ export class UsersController {
     const statusChanged = !!body.status && body.status !== target.status;
     if (roleChanged) {
       this.assertManageable(actor, body.role!);
+      if (!isAssignableStaffRole(body.role!)) throw new BadRequestException('Staff can be Super Admin, Doctor or Receptionist');
       // A doctor's clinical profile, schedule and appointments hang off the role.
       if (target.role === 'DOCTOR' || body.role === 'DOCTOR') throw new ConflictException('Doctor accounts are created by invitation and cannot change role; deactivate instead');
     }
@@ -166,6 +168,41 @@ export class UsersController {
   @RequirePermissions('user:manage')
   shifts(@Param('id') id: string) {
     return this.prisma.staffShift.findMany({ where: { staffProfile: { userId: id }, endsAt: { gte: new Date() } }, orderBy: { startsAt: 'asc' } });
+  }
+
+  /**
+   * Super Admin help for a staff member who forgot their password: a single-use set-password link
+   * (24 hours), emailed to them. Without an email service (development) the link is returned to the
+   * administrator to pass on securely, like an invite. Existing sessions end.
+   */
+  @Post(':id/password-reset')
+  @RequirePermissions('user:manage')
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Audit({ action: 'staff.password_reset_sent', entityType: 'User', idParam: 'id' })
+  async sendPasswordReset(@Param('id') id: string, @CurrentUser() actor: AuthUser) {
+    const target = await this.prisma.user.findUnique({ where: { id }, select: { id: true, role: true, status: true, email: true, firstName: true } });
+    if (!target || target.role === 'PATIENT') throw new NotFoundException('Staff member not found');
+    this.assertManageable(actor, target.role);
+    if (target.status !== 'ACTIVE') throw new ConflictException('Activate the account first');
+    const token = randomBytes(32).toString('base64url');
+    await this.prisma.passwordReset.create({
+      data: { userId: target.id, tokenHash: createHash('sha256').update(token).digest('hex'), expiresAt: new Date(Date.now() + 24 * 3_600_000) },
+    });
+    const link = `${env().APP_URL}/reset-password?token=${token}`;
+    await this.notifications.dispatch({ template: 'password_reset', recipients: { email: target.email }, data: { firstName: target.firstName, link }, userId: target.id });
+    await this.tokens.revokeAllForUser(target.id);
+    return { sent: true, setupLink: env().EMAIL_PROVIDER === 'console' || env().NOTIFICATIONS_DRY_RUN ? link : undefined };
+  }
+
+  /** Clears a lockout after too many wrong passwords (the person can try again at once). */
+  @Post(':id/unlock')
+  @RequirePermissions('user:manage')
+  @Audit({ action: 'staff.unlock', entityType: 'User', idParam: 'id' })
+  async unlock(@Param('id') id: string, @CurrentUser() actor: AuthUser) {
+    const target = await this.prisma.user.findUnique({ where: { id }, select: { role: true } });
+    if (!target || target.role === 'PATIENT') throw new NotFoundException('Staff member not found');
+    this.assertManageable(actor, target.role);
+    return this.prisma.user.update({ where: { id }, data: { failedLoginCount: 0, lockedUntil: null }, select: staffSelect });
   }
 
   @Post(':id/shifts')

@@ -2,10 +2,10 @@ import { normalizePhone } from './identifiers';
 import { assertTransition, canTransition, generateBookingReference } from './appointments';
 import { computeInvoice, emiSchedule } from './billing';
 import { financialYearLabel, formatInvoiceNumber, formatPatientCode, parsePatientCode } from './identifiers';
-import { can, canManageRole, mfaRequiredFor, portalFor, ROLE_PERMISSIONS } from './rbac';
+import { ASSIGNABLE_STAFF_ROLES, can, canManageRole, isAssignableStaffRole, mfaRequiredFor, portalFor, ROLE_PERMISSIONS } from './rbac';
 import { reviewCreateSchema, reviewReminderAt, reviewReminderProblem, reviewUpdateSchema } from './reviews';
 import { predictNoShow, trainNoShowModel } from './scheduling/no-show';
-import { bookingRequestSchema, registerPatientSchema } from './schemas';
+import { bookingRequestSchema, createStaffSchema, registerPatientSchema } from './schemas';
 
 describe('identifiers', () => {
   it('formats and parses patient codes', () => {
@@ -47,7 +47,10 @@ describe('rbac', () => {
     expect(can('NURSE', 'billing:write')).toBe(false);
     expect(can('PATIENT', 'patient:read')).toBe(false);
     expect(can('SUPER_ADMIN', 'audit:read')).toBe(true);
-    expect(mfaRequiredFor('DOCTOR')).toBe(true);
+    // Sign-in code for administrators only (clinic decision); everyone else signs in with a password.
+    expect(mfaRequiredFor('SUPER_ADMIN')).toBe(true);
+    expect(mfaRequiredFor('DOCTOR')).toBe(false);
+    expect(mfaRequiredFor('RECEPTIONIST')).toBe(false);
     expect(mfaRequiredFor('CLINIC_ADMIN')).toBe(true);
     expect(can('CLINIC_ADMIN', 'user:manage')).toBe(true);
     expect(can('CLINIC_ADMIN', 'settings:manage')).toBe(false);
@@ -59,15 +62,43 @@ describe('rbac', () => {
     expect(mfaRequiredFor('PATIENT')).toBe(false);
   });
 
-  it('restricts patient files: upload by admin/doctor/nurse, view by admin/doctor only', () => {
+  it('restricts patient files: upload by admin/doctor/nurse/receptionist, view by admin/doctor only', () => {
     expect(can('SUPER_ADMIN', 'file:upload') && can('SUPER_ADMIN', 'file:read')).toBe(true);
     expect(can('DOCTOR', 'file:upload') && can('DOCTOR', 'file:read')).toBe(true);
-    expect(can('NURSE', 'file:upload')).toBe(true);
-    expect(can('NURSE', 'file:read')).toBe(false);
-    for (const r of ['CLINIC_ADMIN', 'RECEPTIONIST', 'FINANCE', 'PATIENT'] as const) {
+    for (const r of ['NURSE', 'RECEPTIONIST'] as const) {
+      expect(can(r, 'file:upload')).toBe(true);
+      expect(can(r, 'file:read')).toBe(false);
+    }
+    for (const r of ['CLINIC_ADMIN', 'FINANCE', 'PATIENT'] as const) {
       expect(can(r, 'file:upload')).toBe(false);
       expect(can(r, 'file:read')).toBe(false);
     }
+  });
+
+  it('lets the front desk create invoices but not void them or refund', () => {
+    for (const r of ['SUPER_ADMIN', 'CLINIC_ADMIN', 'FINANCE', 'RECEPTIONIST'] as const) expect(can(r, 'invoice:create')).toBe(true);
+    for (const r of ['DOCTOR', 'NURSE', 'PATIENT'] as const) expect(can(r, 'invoice:create')).toBe(false);
+    expect(can('RECEPTIONIST', 'billing:write')).toBe(false);
+    expect(can('RECEPTIONIST', 'refund:issue')).toBe(false);
+  });
+
+  it('offers only Super Admin, Doctor and Receptionist for new staff', () => {
+    expect([...ASSIGNABLE_STAFF_ROLES]).toEqual(['SUPER_ADMIN', 'DOCTOR', 'RECEPTIONIST']);
+    for (const role of ['CLINIC_ADMIN', 'NURSE', 'FINANCE', 'PATIENT'] as const) {
+      expect(isAssignableStaffRole(role)).toBe(false);
+      expect(createStaffSchema.safeParse({ email: 'x@clinic.test', firstName: 'A', lastName: 'B', role }).success).toBe(false);
+    }
+    expect(createStaffSchema.safeParse({ email: 'x@clinic.test', firstName: 'A', lastName: 'B', role: 'RECEPTIONIST' }).success).toBe(true);
+    // Existing accounts with an older role still count as staff; like other non-admins they sign in with a password.
+    expect(mfaRequiredFor('NURSE')).toBe(false);
+  });
+
+  it('opens Revenue Recovery to Super Admin, Doctor and Receptionist only', () => {
+    expect(can('SUPER_ADMIN', 'recovery:use')).toBe(true);
+    // Communications (the message log and resend) is for the Super Admin only.
+    expect(can('SUPER_ADMIN', 'notification:send')).toBe(true);
+    for (const r of ['RECEPTIONIST', 'DOCTOR'] as const) expect(can(r, 'notification:send')).toBe(false);
+    for (const r of ['DOCTOR', 'RECEPTIONIST', 'CLINIC_ADMIN', 'NURSE', 'FINANCE', 'PATIENT'] as const) expect(can(r, 'recovery:use')).toBe(false);
   });
 
   it('limits nurses to identifying patients, uploading and scheduling reviews', () => {
@@ -75,9 +106,9 @@ describe('rbac', () => {
     for (const p of ['patient:read', 'record:read', 'treatment-plan:read', 'file:read', 'patient:search', 'patient:lookup', 'appointment:read'] as const) expect(can('NURSE', p)).toBe(false);
   });
 
-  it('lets Super Admin, Clinic Admin, Doctor and Nurse schedule reviews — and nobody else', () => {
-    for (const r of ['SUPER_ADMIN', 'CLINIC_ADMIN', 'DOCTOR', 'NURSE'] as const) expect(can(r, 'review:read') && can(r, 'review:manage')).toBe(true);
-    for (const r of ['RECEPTIONIST', 'FINANCE', 'PATIENT'] as const) expect(can(r, 'review:manage')).toBe(false);
+  it('lets Super Admin, Clinic Admin, Doctor, Receptionist and Nurse schedule reviews — and nobody else', () => {
+    for (const r of ['SUPER_ADMIN', 'CLINIC_ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] as const) expect(can(r, 'review:read') && can(r, 'review:manage')).toBe(true);
+    for (const r of ['FINANCE', 'PATIENT'] as const) expect(can(r, 'review:manage')).toBe(false);
   });
 
   it('keeps the patient portal to visits, requests, reviews and reminders', () => {
@@ -106,7 +137,7 @@ describe('rbac', () => {
   it('routes each role to its own portal', () => {
     expect(portalFor('SUPER_ADMIN')).toBe('admin');
     expect(portalFor('CLINIC_ADMIN')).toBe('admin');
-    expect(portalFor('RECEPTIONIST')).toBe('admin');
+    expect(portalFor('RECEPTIONIST')).toBe('reception');
     expect(portalFor('DOCTOR')).toBe('doctor');
     expect(portalFor('NURSE')).toBe('nurse');
     expect(portalFor('PATIENT')).toBe('patient');

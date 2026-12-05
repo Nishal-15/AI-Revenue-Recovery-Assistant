@@ -684,6 +684,11 @@ route('GET', '/files', ({ query, token }) => {
   if (u.role === 'PATIENT' && u.patientId !== pid) fail(403, 'You can only access your own records');
   return load().files.filter((f) => f.patientId === pid && (!query.get('kind') || f.kind === query.get('kind')));
 });
+route('DELETE', '/files/:id', () => ({ ok: true }));
+// The booking assistant needs Gemini and the real API; the demo hides it.
+route('GET', '/ai/portal-assistant/status', () => ({ enabled: false }));
+// Revenue Recovery needs the real database (Supabase); the demo explains that instead of failing.
+route('GET', '/recovery/session', () => fail(503, 'Revenue Recovery needs the real database, so it isn’t part of the demo.', 'RECOVERY_NOT_CONFIGURED'));
 route('GET', '/files/:id/download', () => ({ url: '#demo-download', expiresInSeconds: 300 }));
 
 // billing
@@ -816,7 +821,7 @@ route('POST', '/ai/marketing/generate', ({ body }) => {
         { channel: 'Instagram', hook: 'What happens at your first visit?', caption: `A 45-minute consultation, a 3D scan you can see on screen, and a written plan — no pressure, ever. Curious about ${topic.toLowerCase()}? Start here.`, hashtags: ['#dentalcare', '#digitaldentistry'], visual_direction: 'Carousel: lounge → scanner → plan on tablet.', call_to_action: 'Ask our concierge on WhatsApp' },
         { channel: 'Instagram', hook: 'The quiet details.', caption: 'Microscope precision. Class B sterilisation. Unhurried appointments. The details you may never notice — and the ones we never compromise on.', hashtags: ['#luxurydentistry'], visual_direction: 'Macro shots of instruments and microscope optics, warm gold accents.', call_to_action: 'Discover our technology' },
       ],
-      compliance_notes: ['Demo output — connect ANTHROPIC_API_KEY to generate with Claude.', 'Avoid outcome guarantees and superlatives (DCI code).'],
+      compliance_notes: ['Demo output — add a Gemini API key on the server to generate real drafts.', 'Avoid outcome guarantees and superlatives (DCI code).'],
     },
   };
   load().marketingDrafts.unshift(draft);

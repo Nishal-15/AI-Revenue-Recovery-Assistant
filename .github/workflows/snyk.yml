@@ -1,0 +1,47 @@
+name: Snyk
+
+# Dependency (open source), code (SAST) and infrastructure-as-code scans.
+# Needs the repository secret SNYK_TOKEN (Snyk → Account settings → Auth token; store it in 1Password
+# and paste it into GitHub → Settings → Secrets → Actions). Skipped until the secret exists.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write # upload results to GitHub code scanning
+
+jobs:
+  snyk:
+    runs-on: ubuntu-latest
+    env:
+      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Skip when Snyk isn't configured
+        if: env.SNYK_TOKEN == ''
+        run: echo "::notice::SNYK_TOKEN is not set — Snyk scans skipped."
+      - if: env.SNYK_TOKEN != ''
+        run: npm ci --ignore-scripts
+      - name: Open-source dependencies (high and critical fail the build)
+        if: env.SNYK_TOKEN != ''
+        run: npx -y snyk@1 test --all-projects --severity-threshold=high --sarif-file-output=snyk-deps.sarif
+      - name: Code (SAST)
+        if: env.SNYK_TOKEN != ''
+        run: npx -y snyk@1 code test --severity-threshold=high --sarif-file-output=snyk-code.sarif
+      - name: Infrastructure as code (Terraform, Dockerfiles)
+        if: env.SNYK_TOKEN != ''
+        run: npx -y snyk@1 iac test infra/terraform --severity-threshold=high --sarif-file-output=snyk-iac.sarif
+      - name: Upload to GitHub code scanning
+        if: always() && env.SNYK_TOKEN != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with: { sarif_file: ".", category: snyk }
+      - name: Keep monitoring the dependency tree in Snyk (main only)
+        if: env.SNYK_TOKEN != '' && github.ref == 'refs/heads/main'
+        run: npx -y snyk@1 monitor --all-projects

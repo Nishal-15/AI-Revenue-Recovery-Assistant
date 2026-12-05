@@ -1,29 +1,44 @@
 'use client';
 
-import { loginSchema } from '@aesthetiq/shared';
+import { loginSchema, portalFor, ROLE_LABELS, type Portal, type Role } from '@aesthetiq/shared';
 import { KeyRound, MailCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { GoogleSignIn } from '@/components/auth/google-sign-in';
 import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/primitives';
+import { PasswordInput } from '@/components/ui/password-input';
 import { api, ApiError, refreshSession } from '@/lib/api/client';
 import type { LoginResult, OtpChallenge, SessionPayload } from '@/lib/api/types';
 import { isDemo } from '@/lib/site-config';
-import { homeFor, useAuth } from '@/stores/auth-store';
+import { homeFor, loginPathFor, useAuth } from '@/stores/auth-store';
 
 const DEMO_LOGINS = [
   ['admin@demo.aesthetiq', 'Super Admin'],
   ['ananya@demo.aesthetiq', 'Doctor'],
   ['frontdesk@demo.aesthetiq', 'Receptionist'],
-  ['finance@demo.aesthetiq', 'Finance'],
   ['asha@demo.aesthetiq', 'Patient'],
 ] as const;
 
+const PAGE_NAME: Record<Portal, string> = { admin: 'Admin', reception: 'Reception', doctor: 'Doctor', nurse: 'Nurse', patient: 'Patient' };
+
+/** Which accounts a sign-in page accepts: its own portal's roles only ('any' = the general page, every role). */
+const fitsPage = (page: keyof typeof PORTAL_COPY, role: Role) => page === 'any' || portalFor(role) === page;
+
+/** Shown when an account is used on another portal's sign-in page; nothing is opened. */
+function wrongPageMessage(role: Role) {
+  const own = portalFor(role);
+  return role === 'PATIENT'
+    ? 'This is a patient account. Patients sign in on the patient sign-in page.'
+    : `This is a ${ROLE_LABELS[role]} account, so it can’t be used here. Use the ${PAGE_NAME[own]} sign-in page.`;
+}
+
 const PORTAL_COPY = {
-  admin: { eyebrow: 'Dental OS · Administration', title: 'Admin sign in', sub: 'For the Super Admin and clinic office team. A sign-in code is emailed after your password.' },
-  doctor: { eyebrow: 'Dental OS · Doctors', title: 'Doctor sign in', sub: 'Your schedule, requests, reviews and patient records. A sign-in code is emailed after your password.' },
-  nurse: { eyebrow: 'Dental OS · Nursing', title: 'Nurse sign in', sub: 'Upload X-rays, lab reports and case sheets, and schedule patient reviews. A sign-in code is emailed after your password.' },
+  admin: { eyebrow: 'Dental OS · Administration', title: 'Admin sign in', sub: 'For the Super Admin. A sign-in code is emailed after your password.' },
+  reception: { eyebrow: 'Dental OS · Reception', title: 'Reception sign in', sub: 'Appointments, visit requests, patients, billing and the waiting room.' },
+  doctor: { eyebrow: 'Dental OS · Doctors', title: 'Doctor sign in', sub: 'Your schedule, requests, reviews and patient records.' },
+  nurse: { eyebrow: 'Dental OS · Nursing', title: 'Nurse sign in', sub: 'Upload X-rays, lab reports and case sheets, and schedule patient reviews.' },
   patient: { eyebrow: 'Patient portal', title: 'Patient sign in', sub: 'Request a visit, see your confirmed appointments, follow your reviews and set reminders.' },
   any: { eyebrow: 'Dental OS', title: 'Sign in', sub: 'Clinic staff and patients sign in here. You’ll be taken to your dashboard.' },
 } as const;
@@ -45,12 +60,17 @@ export function LoginForm({ portal = 'any' }: { portal?: keyof typeof PORTAL_COP
   const devConsole = !!challenge?.sentTo.some((t) => t.includes('API console'));
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  /** Where a wrong-page account should sign in instead. */
+  const [ownPage, setOwnPage] = useState<string>();
 
-  // Already signed in (valid refresh cookie)? Skip the form and go to the right dashboard.
+  // Already signed in (valid refresh cookie)? If that account belongs on this page, go straight to its
+  // dashboard. If it belongs elsewhere (e.g. the Super Admin on the Reception page), just show the form:
+  // signing in here replaces that session, and other tabs reload into the new account.
   useEffect(() => {
     let active = true;
     void refreshSession().then((s) => {
-      if (active && s) finish(s);
+      if (!active || !s) return;
+      if (fitsPage(portal, s.user.role)) finish(s);
     });
     return () => {
       active = false;
@@ -59,6 +79,16 @@ export function LoginForm({ portal = 'any' }: { portal?: keyof typeof PORTAL_COP
   }, []);
 
   const finish = (s: SessionPayload) => {
+    // Each sign-in page opens only its own kind of account (Admin: office staff, Doctor, Patient).
+    if (!fitsPage(portal, s.user.role)) {
+      useAuth.getState().setSession(s);
+      void api.post('/auth/logout').catch(() => undefined).finally(() => useAuth.getState().clear());
+      setStage('password');
+      setChallenge(undefined);
+      setOwnPage(loginPathFor(portalFor(s.user.role)));
+      setError(wrongPageMessage(s.user.role));
+      return;
+    }
     setSession(s);
     const next = params.get('next');
     // only same-site relative redirects (prevents open-redirects)
@@ -68,13 +98,27 @@ export function LoginForm({ portal = 'any' }: { portal?: keyof typeof PORTAL_COP
     router.replace(safeNext ?? home);
   };
 
+  /**
+   * Patient page: a staff password result (a code challenge) is refused before any code is sent
+   * further; only patients sign in without a code. Other pages check the role in finish().
+   */
+  function refuseStaffOnPatientPage(r: LoginResult): boolean {
+    if (portal !== 'patient' || !('mfaRequired' in r)) return false;
+    setOwnPage('/login');
+    setError('This is a staff account, so it can’t be used in the patient portal. Staff sign in on the staff sign-in page.');
+    return true;
+  }
+
+
   async function login(email: string, password: string) {
     setError(undefined);
     const parsed = loginSchema.safeParse({ email, password });
     if (!parsed.success) return setError('Enter your email and password');
     setBusy(true);
     try {
+      setOwnPage(undefined);
       const r = await api.post<LoginResult>('/auth/login', parsed.data);
+      if (refuseStaffOnPatientPage(r)) return;
       if ('mfaRequired' in r) {
         setChallenge(r);
         setResendIn(30);
@@ -82,6 +126,26 @@ export function LoginForm({ portal = 'any' }: { portal?: keyof typeof PORTAL_COP
       } else finish(r);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not sign in. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Google is the first factor instead of the password; staff then get the emailed code as usual. */
+  async function loginWithGoogle(credential: string) {
+    setError(undefined);
+    setBusy(true);
+    try {
+      setOwnPage(undefined);
+      const r = await api.post<LoginResult>('/auth/google', { credential });
+      if (refuseStaffOnPatientPage(r)) return;
+      if ('mfaRequired' in r) {
+        setChallenge(r);
+        setResendIn(30);
+        setStage('mfa');
+      } else finish(r);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Google sign-in didn’t work. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -149,17 +213,26 @@ export function LoginForm({ portal = 'any' }: { portal?: keyof typeof PORTAL_COP
               <Input id="email" name="email" type="email" autoComplete="username" required />
             </Field>
             <Field label="Password" htmlFor="password">
-              <Input id="password" name="password" type="password" autoComplete="current-password" required />
+              <PasswordInput id="password" name="password" autoComplete="current-password" required />
             </Field>
             {error && (
               <p role="alert" className="text-sm text-danger">
                 {error}
+                {ownPage && (
+                  <>
+                    {' '}
+                    <Link href={ownPage} className="font-semibold underline underline-offset-2">
+                      Go to that sign-in page
+                    </Link>
+                  </>
+                )}
               </p>
             )}
             <Button type="submit" variant="ink" size="lg" className="w-full" loading={busy}>
               Sign in
             </Button>
           </form>
+          {!isDemo && <GoogleSignIn onCredential={(c) => void loginWithGoogle(c)} disabled={busy} />}
           <div className="mt-6 flex justify-between text-sm">
             <button type="button" onClick={() => setStage('forgot')} className="text-ink-500 hover:text-ink-900">
               Forgot password?
@@ -170,6 +243,23 @@ export function LoginForm({ portal = 'any' }: { portal?: keyof typeof PORTAL_COP
               </Link>
             )}
           </div>
+          {portal === 'any' && (
+            <p className="mt-6 border-t border-ink-900/8 pt-5 text-sm text-ink-500">
+              Clinic staff:{' '}
+              <Link href="/admin/login" className="font-medium text-ink-800 hover:underline">
+                Admin
+              </Link>
+              {' · '}
+              <Link href="/reception/login" className="font-medium text-ink-800 hover:underline">
+                Reception
+              </Link>
+              {' · '}
+              <Link href="/doctor/login" className="font-medium text-ink-800 hover:underline">
+                Doctor
+              </Link>{' '}
+              sign-in
+            </p>
+          )}
           {isDemo && (
             <div className="mt-10 rounded-2xl border border-dashed border-champagne-500/50 bg-champagne-200/20 p-5">
               <p className="text-xs font-semibold tracking-wider text-champagne-700 uppercase">Demo mode · one-click sign-in</p>

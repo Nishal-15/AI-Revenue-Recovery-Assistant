@@ -65,17 +65,19 @@ export class AppointmentsService {
   /**
    * @param opts.confirmed  create the appointment as CONFIRMED even for a patient actor —
    *   used when the patient picks one of the times the clinic itself offered.
+   * @param opts.source  server-side channel label (e.g. PHONE for the voice agent acting as a verified
+   *   patient); never taken from a request body.
    */
-  async book(input: BookingRequest & { patientId?: string }, actor: AuthUser | undefined, opts: { confirmed?: boolean } = {}) {
+  async book(input: BookingRequest & { patientId?: string }, actor: AuthUser | undefined, opts: { confirmed?: boolean; source?: AppointmentSource } = {}) {
     const isStaff = !!actor && actor.role !== 'PATIENT';
     const { service } = await this.availability.bookableDoctors(input.serviceId, input.doctorId, isStaff);
     const start = new Date(input.start);
     const end = new Date(start.getTime() + service.durationMinutes * 60_000);
     const date = localDateISO(start, env().CLINIC_TIMEZONE);
 
-    const source: AppointmentSource = isStaff
+    const source: AppointmentSource = opts.source ?? (isStaff
       ? input.source === 'WEBSITE' ? 'RECEPTION' : input.source
-      : actor?.role === 'PATIENT' ? 'PATIENT_PORTAL' : input.source;
+      : actor?.role === 'PATIENT' ? 'PATIENT_PORTAL' : input.source);
 
     const appointment = await this.locks.withLock(`book:${input.doctorId}:${date}`, 8_000, async () => {
       await this.availability.assertBookable({

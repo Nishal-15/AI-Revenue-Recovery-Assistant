@@ -52,6 +52,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "${{ env.NODE_VERSION }}", cache: npm }
       - run: npm ci && npm run build:shared
+      - name: Stand in for Supabase's API roles (so the RLS audit runs as on Supabase)
+        env: { PGPASSWORD: ci }
+        run: psql -h localhost -U ci -d aesthetiq -c "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;"
       - name: Apply all migrations (incl. exclusion constraint, search indexes, audit triggers)
         run: npx -w @aesthetiq/api prisma migrate deploy
       - name: Schema drift check (migrations must match schema.prisma)
@@ -90,6 +93,8 @@ jobs:
         run: |
           psql -h localhost -U ci -d aesthetiq -c "INSERT INTO audit_logs (action, \"prevHash\", hash) VALUES ('ci.test', 'GENESIS', 'ci-hash')"
           if psql -h localhost -U ci -d aesthetiq -c "DELETE FROM audit_logs"; then echo "DELETE was allowed" && exit 1; fi
+      - name: Database security audit (RLS on every table, no API-role access, least-privilege functions)
+        run: node apps/api/scripts/verify-rls.mjs
 
   lighthouse:
     name: Lighthouse (performance, SEO, a11y, best practices ≥ 95)
@@ -118,6 +123,8 @@ jobs:
       - run: npm ci
       - name: Dependency audit (high/critical fail the build)
         run: npm audit --omit=dev --audit-level=high
+      - name: No server-only secrets in browser code
+        run: node scripts/check-frontend-secrets.mjs
       - name: Secret scan
         uses: gitleaks/gitleaks-action@v2
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }

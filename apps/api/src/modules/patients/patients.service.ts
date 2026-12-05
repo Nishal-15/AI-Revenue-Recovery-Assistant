@@ -138,8 +138,9 @@ export class PatientsService {
     return { query: e164, patients };
   }
 
-  async list(q: { page: number; pageSize: number; gender?: Gender; city?: string; registeredFrom?: string; registeredTo?: string; hasUpcoming?: boolean }) {
+  async list(q: { page: number; pageSize: number; gender?: Gender; city?: string; registeredFrom?: string; registeredTo?: string; hasUpcoming?: boolean }, scope: Prisma.PatientWhereInput = {}) {
     const where: Prisma.PatientWhereInput = {
+      ...scope,
       deletedAt: null,
       gender: q.gender,
       city: q.city ? { equals: q.city, mode: 'insensitive' } : undefined,

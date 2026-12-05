@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Global, Module, Param, Post, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Global, Module, Param, Post, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { FILE_KINDS, MAX_UPLOAD_BYTES, UPLOADABLE_FILE_KINDS } from '@aesthetiq/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -51,6 +52,7 @@ export class FilesController {
   @Post()
   @ApiBearerAuth()
   @RequirePermissions('file:upload')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } }))
   @Audit({ action: 'file.upload', entityType: 'MedicalFile' })
   upload(
@@ -73,6 +75,7 @@ export class FilesController {
   @Get()
   @ApiBearerAuth()
   @RequirePermissions('file:read')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Audit({ action: 'file.list', entityType: 'MedicalFile' })
   list(@Query(new ZodPipe(staffListQuery)) q: z.infer<typeof staffListQuery>, @CurrentUser() user: AuthUser) {
     return this.files.list(q.patientId, user, q.kind, q.includeArchived === 'true');
@@ -82,10 +85,22 @@ export class FilesController {
   @Get(':id/content')
   @ApiBearerAuth()
   @RequirePermissions('file:read')
+  // Opening/downloading: generous for a doctor reviewing a case, too slow for bulk scraping.
+  @Throttle({ default: { limit: 40, ttl: 60_000 }, burst: { limit: 300, ttl: 3_600_000 } })
   async content(@Param('id') id: string, @Query(new ZodPipe(contentQuery)) q: z.infer<typeof contentQuery>, @CurrentUser() user: AuthUser, @Res() res: Response) {
     const { file, body } = await this.files.content(id, user);
     await this.audit.record({ actorId: user.id, actorRole: user.role, action: q.download ? 'file.download' : 'file.view', entityType: 'MedicalFile', entityId: file.id, patientId: file.patientId });
     sendDocument(res, file, body, !!q.download);
+  }
+
+  /** The uploader removes their own upload within the delete window (wrong file / wrong patient). */
+  @Delete(':id')
+  @ApiBearerAuth()
+  @RequirePermissions('file:upload')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Audit({ action: 'file.delete', entityType: 'MedicalFile', idParam: 'id' })
+  remove(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.files.deleteUpload(id, user);
   }
 
   /** Clinical records are archived (retention), never hard-deleted. */

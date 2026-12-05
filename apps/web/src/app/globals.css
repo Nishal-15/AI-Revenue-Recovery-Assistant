@@ -67,6 +67,11 @@
 }
 
 @layer base {
+  /* One show/hide control everywhere (components/ui/password-input.tsx): hide Edge's built-in reveal icon. */
+  input[type='password']::-ms-reveal,
+  input[type='password']::-ms-clear {
+    display: none;
+  }
   html {
     -webkit-text-size-adjust: 100%;
     text-rendering: optimizeLegibility;

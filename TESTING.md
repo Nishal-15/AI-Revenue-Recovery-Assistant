@@ -33,16 +33,17 @@ To stop it, close the black window.
 ### B1. Create a free database (Supabase)
 
 1. Sign up at https://supabase.com → **New project** (region: Mumbai). Save the database password.
-2. Click **Connect** (top of the project page) → **ORMs → Prisma**. Copy the two addresses
-   (`DATABASE_URL` ending in `:6543/postgres?pgbouncer=true` and `DIRECT_URL` ending in `:5432/postgres`).
+2. Click **Connect** (top of the project page) → **ORMs → Prisma**. Copy the address ending in
+   `:5432/postgres` (the session pooler). Use it for **both** `DATABASE_URL` and `DIRECT_URL`.
 
 ### B2. Settings file
 
 1. Double-click **`1-install.bat`** (if you haven't already). It also creates a file called
    **`.env`** with fresh secret keys for this computer.
 2. Open `.env` in Notepad. Replace the two lines `DATABASE_URL=…` and `DIRECT_URL=…` with the
-   addresses from Supabase, putting your database password where it says `[YOUR-PASSWORD]`.
-   Add `&sslmode=require` to the end of both. Save.
+   address from Supabase, putting your database password where it says `[YOUR-PASSWORD]`.
+   Add `?sslmode=require` to the end of both, and to `DATABASE_URL` also `&connection_limit=5&pool_timeout=20`
+   (keeps the app within Supabase's 15-connection limit). Save.
 
 > Never share `.env` — it holds your database password and encryption key.
 
@@ -53,17 +54,21 @@ asks you for the first **Super Admin** (your name, email and a strong password �
 
 ### B4. Start
 
-Double-click **`4-start-full.bat`**. Two windows open (backend and portal). Then:
+Double-click **`4-start-full.bat`**. Three windows open: the backend, the portal, and the Revenue Recovery engine (if the `revenue-recovery` folder sits next to this one; it syncs every 15 minutes). Then:
 
 | Who | Open |
 |---|---|
 | Super Admin | http://localhost:3000/admin/login |
 | Doctor | http://localhost:3000/doctor/login |
-| Nurse | http://localhost:3000/nurse/login |
+| Receptionist | http://localhost:3000/reception/login |
 | Patient | http://localhost:3000/patient/login (new patients: /register) |
 
-**Sign-in codes:** staff get a 6-digit code after the password. Until an email service is set
-up, the code appears in the **backend window** ("Sign-in code for …").
+Each sign-in page accepts only its own accounts (a doctor can't sign in on the Admin page, and so on).
+The general page http://localhost:3000 accepts everyone and sends each person to their own area.
+
+**Sign-in codes:** only the Super Admin gets a 6-digit code after the password. Receptionists,
+doctors and patients sign in with their password alone. Until an email service is set up, the
+admin's code appears in the **backend window** ("Sign-in code for …").
 
 ---
 
@@ -71,10 +76,12 @@ up, the code appears in the **backend window** ("Sign-in code for …").
 
 A full checklist per role is in **`docs/11-testing-checklists.md`**. Main flows:
 
-- **Super Admin:** Staff → invite a Doctor (tick treatments) and a Nurse; open each invite link in a private window to set a password.
+- **Super Admin:** Staff → invite a Doctor (tick treatments) and a Receptionist; open each invite link in a private window to set a password.
 - **Patient:** Request a visit (day + morning/afternoon/evening) → appears in **Visit requests** → Doctor or Admin confirms a time → the patient's bell shows "confirmed".
-- **Reviews:** Admin, Doctor or Nurse → **Reviews → Schedule review** (assign a doctor) → the patient sees it under **Reviews** and sets a reminder.
-- **Files:** Nurse uploads an X-ray/report → Doctor and Admin can view it; the nurse and the patient cannot.
+- **Reviews:** Admin, Doctor or Receptionist → **Reviews → Schedule review** (assign a doctor) → the patient sees it under **Reviews** and sets a reminder.
+- **Files:** Receptionist uploads an X-ray/report → Doctor and Admin can view it; the receptionist and the patient cannot. The uploader can delete a wrong upload within 24 hours.
+- **Billing:** Receptionist → **Billing → New invoice**.
+- **Voice agent:** Admin or Receptionist → **Voice agent** → enter a patient's mobile number → **Start test call** → allow the microphone and speak Tamil, English or Hindi. The agent asks for the date of birth before sharing anything, and books only after you say yes. The booking appears in **Appointments** with the source *Phone*, waiting for approval. Try a new number too: it books with just a name. See docs/14.
 - **Clinic settings:** reminder hours and the doctor's daily summary time.
 
 Use made-up people only (no real patient data) while testing.

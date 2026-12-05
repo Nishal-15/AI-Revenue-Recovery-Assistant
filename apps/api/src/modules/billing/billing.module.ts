@@ -22,6 +22,7 @@ import { Audit, CurrentUser, Public, RequirePermissions } from '../../common/dec
 import { ZodPipe } from '../../common/zod.pipe';
 import { BillingService } from './billing.service';
 import { RazorpayClient } from './razorpay.client';
+import { WebhookReplayGuard } from '../../redis/redis.module';
 
 const listQuery = z.object({
   patientId: z.string().optional(),
@@ -42,11 +43,12 @@ export class BillingController {
   constructor(
     private readonly billing: BillingService,
     private readonly razorpay: RazorpayClient,
+    private readonly replay: WebhookReplayGuard,
   ) {}
 
   @Post('invoices')
   @ApiBearerAuth()
-  @RequirePermissions('billing:write')
+  @RequirePermissions('invoice:create')
   @Audit({ action: 'invoice.create', entityType: 'Invoice' })
   create(@Body(new ZodPipe(invoiceCreateSchema)) body: z.infer<typeof invoiceCreateSchema>, @CurrentUser() user: AuthUser) {
     return this.billing.create(body, user);
@@ -54,7 +56,7 @@ export class BillingController {
 
   @Post('invoices/from-plan/:planId')
   @ApiBearerAuth()
-  @RequirePermissions('billing:write')
+  @RequirePermissions('invoice:create')
   @Audit({ action: 'invoice.create_from_plan', entityType: 'Invoice' })
   fromPlan(@Param('planId') planId: string, @CurrentUser() user: AuthUser) {
     return this.billing.fromTreatmentPlan(planId, user);
@@ -91,7 +93,7 @@ export class BillingController {
 
   @Post('invoices/:id/issue')
   @ApiBearerAuth()
-  @RequirePermissions('billing:write')
+  @RequirePermissions('invoice:create')
   @Audit({ action: 'invoice.issue', entityType: 'Invoice', idParam: 'id' })
   issue(@Param('id') id: string) {
     return this.billing.issue(id);
@@ -136,7 +138,10 @@ export class BillingController {
   async webhook(@Req() req: RawBodyRequest<Request>) {
     const sig = req.get('x-razorpay-signature') ?? '';
     if (!req.rawBody || !this.razorpay.verifyWebhook(req.rawBody, sig)) throw new ForbiddenException();
-    const evt = req.body as { event: string; payload?: { payment?: { entity?: { id: string; order_id: string } } } };
+    const evt = req.body as { event: string; created_at?: number; payload?: { payment?: { entity?: { id: string; order_id: string } } } };
+    // Replay protection: each Razorpay event is acted on once, and stale events (older than Razorpay's 24 h retry window) are ignored.
+    if (evt.created_at && Date.now() / 1000 - evt.created_at > 48 * 3600) return { ok: true, ignored: 'stale' };
+    if (!(await this.replay.firstDelivery('razorpay', req.get('x-razorpay-event-id') ?? ''))) return { ok: true, duplicate: true };
     const p = evt.payload?.payment?.entity;
     if (evt.event === 'payment.captured' && p?.order_id) await this.billing.confirmGatewayPayment(p.order_id, p.id);
     return { ok: true };

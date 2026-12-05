@@ -1,4 +1,5 @@
 import './config/load-env';
+import './instrument';
 import 'reflect-metadata';
 import { BullModule } from '@nestjs/bullmq';
 import { Logger, Module } from '@nestjs/common';

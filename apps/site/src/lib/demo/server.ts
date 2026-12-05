@@ -717,7 +717,7 @@ route('POST', '/ai/marketing/generate', ({ body }) => {
         { channel: 'Instagram', hook: 'What happens at your first visit?', caption: `A 45-minute consultation, a 3D scan you can see on screen, and a written plan — no pressure, ever. Curious about ${topic.toLowerCase()}? Start here.`, hashtags: ['#dentalcare', '#digitaldentistry'], visual_direction: 'Carousel: lounge → scanner → plan on tablet.', call_to_action: 'Ask our concierge on WhatsApp' },
         { channel: 'Instagram', hook: 'The quiet details.', caption: 'Microscope precision. Class B sterilisation. Unhurried appointments. The details you may never notice — and the ones we never compromise on.', hashtags: ['#luxurydentistry'], visual_direction: 'Macro shots of instruments and microscope optics, warm gold accents.', call_to_action: 'Discover our technology' },
       ],
-      compliance_notes: ['Demo output — connect ANTHROPIC_API_KEY to generate with Claude.', 'Avoid outcome guarantees and superlatives (DCI code).'],
+      compliance_notes: ['Demo output — add a Gemini API key on the server to generate real drafts.', 'Avoid outcome guarantees and superlatives (DCI code).'],
     },
   };
   load().marketingDrafts.unshift(draft);

@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Field, Input } from '@/components/ui/primitives';
+import { Field } from '@/components/ui/primitives';
+import { PasswordInput } from '@/components/ui/password-input';
 import { api, ApiError } from '@/lib/api/client';
 
 function ResetForm() {
@@ -49,10 +50,10 @@ function ResetForm() {
       <p className="mt-3 text-ink-500">Use at least 12 characters, including upper- and lower-case letters and a number.</p>
       <form onSubmit={submit} className="mt-10 space-y-5">
         <Field label="New password" htmlFor="password">
-          <Input id="password" name="password" type="password" autoComplete="new-password" required />
+          <PasswordInput id="password" name="password" autoComplete="new-password" required />
         </Field>
         <Field label="Confirm password" htmlFor="confirm">
-          <Input id="confirm" name="confirm" type="password" autoComplete="new-password" required />
+          <PasswordInput id="confirm" name="confirm" autoComplete="new-password" required />
         </Field>
         {error && (
           <p role="alert" className="text-sm text-danger">

@@ -23,17 +23,19 @@ Dental OS uses Supabase **only as a managed PostgreSQL database**. It does not u
 
 1. **New project.** Choose region **Mumbai (ap-south-1)** for an Indian clinic. Set a strong **Database password** and store it in a password manager; you need it below. (Lost it? *Project Settings → Database → Reset database password*.)
 2. Click **Connect** at the top of the project, then open the **ORMs** tab and pick **Prisma**. Supabase shows the two lines you need:
-   - `DATABASE_URL`: **Transaction pooler**, port **6543**, ends with `?pgbouncer=true`. Used at runtime.
-   - `DIRECT_URL`: **Session pooler**, same host, port **5432**. Used for migrations.
+   - `DIRECT_URL`: **Session pooler**, port **5432**. Used for migrations.
+   - `DATABASE_URL`: use the **same session pooler address (port 5432)**, not the port-6543 one Supabase also shows, and add a small pool: `&connection_limit=5&pool_timeout=20`. Used at runtime.
+
+   **Why:** the pooler accepts only **15** clients on small projects. Prisma would otherwise open about twice your CPU count, and requests then fail with *"Timed out fetching a new connection from the connection pool"*. The API is a long-running server, so the session pooler suits it (in testing it was about 10× faster than port 6543). Keep the total under 15: API 5 + worker 5 + the Revenue Recovery engine 3.
 
    The username has the form `postgres.<project-ref>`. Replace `[YOUR-PASSWORD]` with your database password. If the password contains special characters, URL-encode them (`@` → `%40`, `#` → `%23`, `/` → `%2F`, `:` → `%3A`).
 3. Use the **pooler** hosts (`aws-0-<region>.pooler.supabase.com`) for both strings. The "Direct connection" host `db.<ref>.supabase.co` is **IPv6-only** and fails on most Windows/home networks unless you buy the IPv4 add-on.
-4. Append `&sslmode=require` to `DATABASE_URL` and `?sslmode=require` to `DIRECT_URL`.
+4. Make sure both end with `sslmode=require`.
 5. **Do not enable** `pg_trgm`, `citext` or `btree_gist` from the Supabase dashboard; the first migration installs them where the app expects them.
 6. **Data API lock-down.** Supabase exposes `public` tables to its `anon`/`authenticated` roles, whose keys are public by design. Migration `20261010000000_lock_down_public_schema` enables row-level security (no policies) on every table and revokes all privileges from those roles, so patient data can't be read through the Data API. You can also turn the Data API off entirely (*Project Settings → Data API*). Never put the Supabase `service_role` key or the database password in frontend code; Dental OS doesn't need either key at all.
 
 ```dotenv
-DATABASE_URL=postgresql://postgres.<ref>:<password>@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?pgbouncer=true&sslmode=require
+DATABASE_URL=postgresql://postgres.<ref>:<password>@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require&connection_limit=5&pool_timeout=20
 DIRECT_URL=postgresql://postgres.<ref>:<password>@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require
 ```
 
@@ -74,7 +76,7 @@ REDIS_URL=
 | `STORAGE_DRIVER` / `STORAGE_DIR` | no | Where patient files go. `local` (default) = encrypted files in `storage/files`; `s3` = AWS S3 or Supabase Storage. |
 | `EMAIL_PROVIDER` | yes | `console` in development. Invitation and reset links are then printed by the API and shown to the inviting admin. Use `ses`/`smtp` in production. |
 | `REDIS_URL` | prod only | e.g. Upstash `rediss://…`. |
-| `WHATSAPP_*`, `MSG91_*`, `RAZORPAY_*`, `S3_*`, `ANTHROPIC_API_KEY` | no | Leave blank until you have the accounts (see §9). |
+| `WHATSAPP_*`, `MSG91_*`, `RAZORPAY_*`, `S3_*`, `GEMINI_API_KEY` | no | Leave blank until you have the accounts (see §9). |
 
 Credentials live **only** in `.env` on the server. The frontend never receives them: the browser talks to the API, and the API talks to the database.
 
@@ -152,7 +154,7 @@ npm run verify:e2e
 | Email | `EMAIL_PROVIDER=ses` + AWS credentials, or SMTP | Printed to the API console (development only) |
 | Online card/UPI payments | `RAZORPAY_*` | Staff can still record cash/UPI/card payments manually |
 | X-ray/document uploads | `S3_*` (any S3-compatible store) | Upload endpoints return an error |
-| AI receptionist / marketing drafts | `ANTHROPIC_API_KEY` | AI features are disabled |
+| AI concierge, portal booking assistant, marketing drafts | `GEMINI_API_KEY` (+ `AI_RECEPTIONIST_ENABLED` / `AI_PORTAL_ASSISTANT_ENABLED`) | AI features are disabled |
 | Reminders via queue and worker | `REDIS_URL` | In-process scheduler checks every 5 minutes (single API instance only) |
 
 ## 10. Troubleshooting
@@ -162,7 +164,9 @@ npm run verify:e2e
 | `P1001 Can't reach database server` | Wrong host, or the Neon compute is suspended (it wakes on connect; retry). Check that the URL has no spaces or quotes. |
 | `P1000 Authentication failed` | Wrong user or password. Copy the string again from Neon → Connect. |
 | `P1011 / SSL` errors | Add `sslmode=require` to both URLs. |
-| `prepared statement "s0" already exists` | Add `pgbouncer=true` to the **pooled** `DATABASE_URL`. |
+| `prepared statement "s0" already exists` | `DATABASE_URL` points at port **6543** (transaction pooler): switch it to port **5432** as above, or add `pgbouncer=true`. |
+| `Timed out fetching a new connection from the connection pool` | Add `connection_limit=5&pool_timeout=20` to `DATABASE_URL` and use port **5432** (see step 2). The API's start-up log warns when this is missing. |
+| `max clients reached in session mode - max clients are limited to pool_size: 15` | Too many connections in total: lower `connection_limit` (API and worker) or `DB_POOL_MAX_SIZE` (Revenue Recovery engine) so they add up to less than 15. |
 | Supabase: `Tenant or user not found` | The username must be `postgres.<project-ref>` (with the dot) when using the pooler host. |
 | Supabase: `P1001` on `db.<ref>.supabase.co` | That host is IPv6-only. Use the Session pooler string (pooler host, port 5432) for `DIRECT_URL`. |
 | Supabase: migrations stall on port 6543 | `DIRECT_URL` must use port **5432** (session mode); transaction mode can't run migrations. |

@@ -1,11 +1,10 @@
 import { HttpException, Injectable } from '@nestjs/common';
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import type { marketingGenerateSchema } from '@aesthetiq/shared';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import type { AuthUser } from '../../common/auth-user';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ClaudeClient } from './claude.client';
+import { GeminiClient } from './gemini.client';
 
 type GenerateInput = z.infer<typeof marketingGenerateSchema>;
 
@@ -70,7 +69,7 @@ const KIND_CONFIG = {
 @Injectable()
 export class MarketingService {
   constructor(
-    private readonly claude: ClaudeClient,
+    private readonly gemini: GeminiClient,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -88,20 +87,12 @@ export class MarketingService {
       .filter(Boolean)
       .join('\n');
 
-    const response = await this.claude.client.beta.messages.parse({
-      model: this.claude.model,
-      max_tokens: 16000,
-      system: SYSTEM,
-      messages: [{ role: 'user', content: brief }],
-      output_config: { effort: 'medium', format: betaZodOutputFormat(cfg.schema as z.ZodType) },
-      betas: [ClaudeClient.FALLBACK_BETA],
-      fallbacks: 'default',
-    });
-
-    if (response.stop_reason === 'refusal' || !response.parsed_output) {
+    if (!this.gemini.enabled) throw new HttpException({ code: 'AI_DISABLED', message: 'AI drafting isn’t set up (GEMINI_API_KEY).' }, 503);
+    const parsed = await this.gemini.generateJson({ system: SYSTEM, prompt: brief, schema: cfg.schema as z.ZodType<Record<string, unknown>>, maxOutputTokens: input.kind === 'BLOG' ? 8192 : 4096 });
+    if (!parsed) {
       throw new HttpException({ code: 'AI_DECLINED', message: 'The assistant could not draft this brief. Try rephrasing the topic.' }, 422);
     }
-    const content = response.parsed_output as Record<string, unknown>;
+    const content = parsed;
 
     const draft = await this.prisma.marketingDraft.create({
       data: {
@@ -110,7 +101,7 @@ export class MarketingService {
         channel: input.channel,
         content: content as Prisma.InputJsonValue,
         createdById: actor.id,
-        model: response.model,
+        model: this.gemini.model,
       },
     });
 

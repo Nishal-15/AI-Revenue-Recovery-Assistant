@@ -18,6 +18,7 @@ import {
 import { z } from 'zod';
 import type { AuthUser } from '../../common/auth-user';
 import { Audit, CurrentUser, RequirePermissions } from '../../common/decorators';
+import { PatientAccessService } from '../../common/patient-access';
 import { ZodPipe } from '../../common/zod.pipe';
 import { AuditService } from '../audit/audit.service';
 import { PatientsService } from './patients.service';
@@ -43,12 +44,13 @@ export class PatientsController {
     private readonly patients: PatientsService,
     private readonly records: RecordsService,
     private readonly audit: AuditService,
+    private readonly access: PatientAccessService,
   ) {}
 
   @Get()
   @RequirePermissions('patient:search')
-  list(@Query(new ZodPipe(pageQuery)) q: z.infer<typeof pageQuery>) {
-    return this.patients.list(q);
+  list(@Query(new ZodPipe(pageQuery)) q: z.infer<typeof pageQuery>, @CurrentUser() user: AuthUser) {
+    return this.patients.list(q, this.access.where(user));
   }
 
   /**
@@ -80,7 +82,9 @@ export class PatientsController {
   @RequirePermissions('patient:lookup')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async lookup(@Query(new ZodPipe(lookupQuery)) q: z.infer<typeof lookupQuery>, @CurrentUser() user: AuthUser) {
-    const result = await this.patients.lookupByPhone(q.phone);
+    const found = await this.patients.lookupByPhone(q.phone);
+    // Doctors see only patients assigned to them; anyone else stays hidden (not even "exists").
+    const result = { ...found, patients: await this.access.filter(user, found.patients) };
     await this.audit.record({
       actorId: user.id,
       actorRole: user.role,
@@ -93,9 +97,10 @@ export class PatientsController {
 
   @Get('search')
   @RequirePermissions('patient:search')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Audit({ action: 'patient.search', entityType: 'Patient' })
-  search(@Query(new ZodPipe(patientSearchSchema)) q: z.infer<typeof patientSearchSchema>) {
-    return this.patients.search(q.q, q.limit);
+  async search(@Query(new ZodPipe(patientSearchSchema)) q: z.infer<typeof patientSearchSchema>, @CurrentUser() user: AuthUser) {
+    return this.access.filter(user, await this.patients.search(q.q, q.limit));
   }
 
   @Post()
@@ -128,6 +133,7 @@ export class PatientsController {
 
   @Get(':id/export')
   @RequirePermissions('record:read')
+  @Throttle({ default: { limit: 10, ttl: 3_600_000 } })
   @Audit({ action: 'record.export', entityType: 'Patient', idParam: 'id', patientParam: 'id' })
   export(@Param('id') id: string) {
     return this.patients.exportRecords(id);
@@ -225,13 +231,20 @@ export class SearchController {
   constructor(
     private readonly patients: PatientsService,
     private readonly records: RecordsService,
+    private readonly access: PatientAccessService,
   ) {}
 
   @Get()
   @RequirePermissions('patient:search', 'record:read')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Audit({ action: 'record.search' })
-  async search(@Query(new ZodPipe(patientSearchSchema)) q: z.infer<typeof patientSearchSchema>) {
-    const [patients, clinical] = await Promise.all([this.patients.search(q.q, q.limit), this.records.globalSearch(q.q)]);
-    return { patients, ...clinical };
+  async search(@Query(new ZodPipe(patientSearchSchema)) q: z.infer<typeof patientSearchSchema>, @CurrentUser() user: AuthUser) {
+    const [found, clinical] = await Promise.all([this.patients.search(q.q, q.limit), this.records.globalSearch(q.q)]);
+    const patients = await this.access.filter(user, found);
+    if (user.role !== 'DOCTOR') return { patients, ...clinical };
+    // Clinical hits (notes, diagnoses, prescriptions, files) only for the doctor's own patients.
+    const allowed = new Set((await this.access.filter(user, Object.values(clinical).flat().map((h) => ({ id: (h as { patientId: string }).patientId })))).map((p) => p.id));
+    const scoped = Object.fromEntries(Object.entries(clinical).map(([k, hits]) => [k, (hits as { patientId: string }[]).filter((h) => allowed.has(h.patientId))]));
+    return { patients, ...scoped };
   }
 }

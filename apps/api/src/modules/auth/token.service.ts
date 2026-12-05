@@ -1,6 +1,6 @@
 import { HttpException, HttpStatus, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import type Redis from 'ioredis';
-import { revokedBeforeKey } from '../../common/guards';
+import { revokedBeforeKey, revokedSessionKey } from '../../common/guards';
 import { REDIS } from '../../redis/redis.module';
 import { JwtService } from '@nestjs/jwt';
 import type { Role } from '@aesthetiq/shared';
@@ -141,6 +141,8 @@ export class TokenService {
 
   async revokeFamily(familyId: string) {
     await this.prisma.session.updateMany({ where: { familyId, revokedAt: null }, data: { revokedAt: new Date() } });
+    // The session's access tokens (sid = family id) stop working now, not when they expire.
+    await this.redis.set(revokedSessionKey(familyId), '1', 'EX', env().JWT_ACCESS_TTL_SECONDS + 60);
   }
 
   async revokeAllForUser(userId: string) {

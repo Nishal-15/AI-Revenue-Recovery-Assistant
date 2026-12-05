@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma, Role } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -17,6 +18,9 @@ export interface AuditEntry {
 }
 
 const GENESIS = 'GENESIS';
+
+/** Emitted after every audit entry is written (the security monitor listens). */
+export const AUDIT_RECORDED = 'audit.recorded';
 
 function canonical(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value ?? null);
@@ -39,7 +43,10 @@ function canonical(value: unknown): string {
 export class AuditService {
   private readonly logger = new Logger(AuditService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly events?: EventEmitter2,
+  ) {}
 
   private digest(prevHash: string, entry: AuditEntry, createdAt: Date): string {
     return createHash('sha256')
@@ -48,10 +55,26 @@ export class AuditService {
       .digest('hex');
   }
 
-  async record(entry: AuditEntry): Promise<void> {
+  /**
+   * Appends go one at a time within this process. Each append waits for the cluster-wide chain lock
+   * inside a transaction; letting every request do that at once made each waiting request hold a
+   * database connection, which on a slow link drained the pool for everything else (sign-ins timed
+   * out). Queued here, the audit log never uses more than one connection per API instance.
+   */
+  private queue: Promise<void> = Promise.resolve();
+
+  record(entry: AuditEntry): Promise<void> {
+    const next = this.queue.then(() => this.append(entry));
+    this.queue = next;
+    return next;
+  }
+
+  private async append(entry: AuditEntry): Promise<void> {
     try {
       await this.prisma.$transaction(async (tx) => {
-        // serialise chain appends cluster-wide
+        // Serialise chain appends cluster-wide. The previous hash must be read in a NEW statement after
+        // the lock is held: a statement's snapshot is taken before it waits, so reading it in the same
+        // statement could miss a row another instance committed meanwhile and fork the chain.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(724001)`;
         const last = await tx.auditLog.findFirst({ orderBy: { id: 'desc' }, select: { hash: true } });
         const prevHash = last?.hash ?? GENESIS;
@@ -74,7 +97,9 @@ export class AuditService {
             createdAt,
           },
         });
-      });
+        // Generous limits: another API instance may hold the chain lock briefly, and the link may be slow.
+      }, { maxWait: 15_000, timeout: 20_000 });
+      this.events?.emit(AUDIT_RECORDED, entry);
     } catch (err) {
       // Never swallow silently: an audit failure is an operational alert.
       this.logger.error(`AUDIT WRITE FAILED action=${entry.action}`, err instanceof Error ? err.stack : String(err));

@@ -25,6 +25,7 @@ import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/hooks';
 import type { PatientSummary, ReviewDTO } from '@/lib/api/types';
 import { CLINIC_TZ, cn, fmtDateTime } from '@/lib/utils';
+import { useAreaBase } from '@/lib/area';
 import { useAuth } from '@/stores/auth-store';
 
 type View = 'upcoming' | 'overdue' | 'completed' | 'cancelled';
@@ -66,7 +67,8 @@ export function ReviewsBoard({ patient }: { patient?: PatientSummary }) {
   const isDoctor = user.role === 'DOCTOR';
   const isNurse = user.role === 'NURSE';
   const canManage = can(user.role, 'review:manage');
-  const recordBase = isNurse ? null : isDoctor ? '/doctor' : can(user.role, 'patient:read') ? '/admin' : null;
+  const areaBase = useAreaBase();
+  const recordBase = isNurse ? null : isDoctor ? '/doctor' : can(user.role, 'patient:read') ? areaBase : null;
 
   const [view, setView] = useState<View>('upcoming');
   const [doctorFilter, setDoctorFilter] = useState('');

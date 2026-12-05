@@ -7,6 +7,8 @@ coverage/
 .env
 .env.*
 !.env.example
+# 1Password references only (op://…), never values
+!.env.1password
 .turbo/
 .DS_Store
 *.log

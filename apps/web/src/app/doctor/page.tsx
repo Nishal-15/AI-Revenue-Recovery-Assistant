@@ -48,7 +48,10 @@ export default function DoctorToday() {
   const tomorrow = day.data ? addDaysISO(day.data.date, 1) : null;
   const upcoming = useApiQuery<Paged<AppointmentDTO>>(
     ['appointments', 'upcoming', tomorrow],
-    filter === 'upcoming' && tomorrow ? `/appointments?status=CONFIRMED&from=${tomorrow}&sort=asc&pageSize=50` : null,
+    // Loaded straight away (not only when the tab is opened) so the Upcoming count is right on arrival:
+    // a visit confirmed by reception for a later day shows here at once.
+    tomorrow ? `/appointments?status=CONFIRMED&from=${tomorrow}&sort=asc&pageSize=50` : null,
+    { refetchInterval: 60_000 },
   );
 
   const all = day.data?.appointments ?? [];

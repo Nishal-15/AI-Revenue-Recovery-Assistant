@@ -49,7 +49,7 @@ export default function BillingPage() {
         title="Billing"
         subtitle="GST invoices, payments, EMI plans and outstanding dues · financial year to date"
         actions={
-          can(role, 'billing:write') && (
+          can(role, 'invoice:create') && (
             <Button variant="ink" size="sm" onClick={() => setCreating(true)}>
               <FilePlus2 /> New invoice
             </Button>

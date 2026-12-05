@@ -21,13 +21,16 @@ const PUBLIC_API = (process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/$/, '');
  */
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
-  "style-src 'self' 'unsafe-inline'",
+  // Google Identity Services ("Sign in with Google"): only its /gsi/ paths.
+  `script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client${isDev ? " 'unsafe-eval'" : ''}`,
+  "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
   // S3 presigned POST uploads go directly from the browser to the bucket.
-  `connect-src 'self'${PUBLIC_API ? ` ${PUBLIC_API}` : ''}${isDev ? ' ws: http://localhost:4000' : ''}`,
-  "frame-src 'self' blob:",
+  // Supabase: the Revenue Recovery module reads its own tables there (Row Level Security).
+  // Sentry: browser error reports (only when NEXT_PUBLIC_SENTRY_DSN is set).
+  `connect-src 'self'${PUBLIC_API ? ` ${PUBLIC_API}` : ''} https://*.supabase.co https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://*.ingest.de.sentry.io https://accounts.google.com/gsi/${isDev ? ' ws: http://localhost:4000' : ''}`,
+  "frame-src 'self' blob: https://accounts.google.com/gsi/",
   "worker-src 'self' blob:",
   "media-src 'self' blob:",
   "manifest-src 'self'",
@@ -44,8 +47,10 @@ const securityHeaders = [
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'X-Frame-Options', value: 'DENY' },
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-  { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=(self "https://checkout.razorpay.com")' },
-  { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+  // Microphone: only the portal's own pages (the staff Voice agent test page); never embedded sites.
+  { key: 'Permissions-Policy', value: 'camera=(), microphone=(self), geolocation=(), payment=(self "https://checkout.razorpay.com")' },
+  // same-origin-allow-popups: Google's sign-in popup can report back; other sites still can't reach this window.
+  { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
 ];
 
 const config: NextConfig = {

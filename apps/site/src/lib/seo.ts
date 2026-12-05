@@ -38,7 +38,7 @@ export function dentistSchema() {
     email: site.email,
     priceRange: site.priceRange,
     image: `${site.url}/opengraph-image`,
-    logo: `${site.url}/icon.svg`,
+    logo: `${site.url}/brand/logo-mark.png`,
     address: {
       '@type': 'PostalAddress',
       streetAddress: site.address.street,

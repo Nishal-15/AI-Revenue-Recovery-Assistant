@@ -11,6 +11,7 @@ import { NOTIFICATIONS_QUEUE } from './notifications.constants';
 import { NotificationsListener } from './notifications.listener';
 import { NotificationsService } from './notifications.service';
 import { NotificationOpsController } from './ops';
+import { SecurityMonitor } from './security-monitor';
 import { ChannelRouter, EmailProvider, SmsProvider, WhatsAppProvider } from './providers';
 import { InboxController, InboxService } from './inbox';
 import { DoctorDigestService, ReminderService, ReviewReminderService } from './reminders';
@@ -37,6 +38,7 @@ import { DoctorDigestService, ReminderService, ReviewReminderService } from './r
     ReminderService,
     DoctorDigestService,
     ReviewReminderService,
+    SecurityMonitor,
   ],
   exports: [NotificationsService, EmailProvider, SmsProvider, InboxService, ReminderService, DoctorDigestService, ReviewReminderService],
 })

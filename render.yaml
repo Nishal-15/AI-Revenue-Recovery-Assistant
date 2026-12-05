@@ -87,11 +87,9 @@ services:
           property: host
       - key: CLAMAV_PORT
         value: "3310"
+      # Upstash Redis (TLS): rediss://default:<password>@<name>.upstash.io:6379 — from 1Password.
       - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: dentalos-redis
-          property: connectionString
+        sync: false
       - key: HEALTH_TOKEN
         generateValue: true
 
@@ -113,11 +111,9 @@ services:
           type: pserv
           name: dentalos-clamav
           property: host
+      # Upstash Redis (TLS): rediss://default:<password>@<name>.upstash.io:6379 — from 1Password.
       - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: dentalos-redis
-          property: connectionString
+        sync: false
 
   # Virus scanner for uploads. Private: reachable only from the API inside Render's network.
   # ClamAV needs ~2 GB RAM for its signature database.
@@ -129,10 +125,3 @@ services:
     image:
       url: docker.io/clamav/clamav:stable
 
-  - type: keyvalue
-    name: dentalos-redis
-    region: singapore
-    plan: starter
-    maxmemoryPolicy: noeviction
-    # Private: no access from the internet.
-    ipAllowList: []

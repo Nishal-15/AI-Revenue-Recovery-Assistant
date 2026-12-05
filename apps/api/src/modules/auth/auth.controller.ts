@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import {
   forgotPasswordSchema,
+  googleRegisterSchema,
   loginSchema,
   mfaVerifySchema,
   registerPatientSchema,
@@ -20,6 +21,8 @@ import { AuthService, type SessionResult } from './auth.service';
 import { TokenService } from './token.service';
 
 const otpResendSchema = z.object({ mfaToken: z.string().min(20).max(2000) });
+/** Google Identity Services ID token (a signed JWT). */
+const googleSignInSchema = z.object({ credential: z.string().min(100).max(4096) });
 /** __Secure- prefix in production: browsers only accept it over HTTPS with the Secure flag. */
 const REFRESH_COOKIE = process.env.NODE_ENV === 'production' ? '__Secure-af_rt' : 'af_rt';
 const COOKIE_PATH = '/api/v1/auth';
@@ -61,6 +64,21 @@ export class AuthController {
     return this.respond(res, result);
   }
 
+  /** "Sign in with Google" for existing accounts; staff continue to the emailed code like after a password. */
+  @Post('google')
+  @Public()
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async google(
+    @Body(new ZodPipe(googleSignInSchema)) body: z.infer<typeof googleSignInSchema>,
+    @ReqMeta() meta: RequestMeta,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.loginWithGoogle(body.credential, meta);
+    if ('mfaRequired' in result) return result;
+    return this.respond(res, result);
+  }
+
   @Post('mfa/verify')
   @Public()
   @HttpCode(200)
@@ -80,6 +98,20 @@ export class AuthController {
   @Throttle({ default: { limit: 5, ttl: 600_000 } })
   resendOtp(@Body(new ZodPipe(otpResendSchema)) body: z.infer<typeof otpResendSchema>, @ReqMeta() meta: RequestMeta) {
     return this.auth.resendOtp(body.mfaToken, meta);
+  }
+
+  /** "Sign up with Google" for new patients (an existing patient is simply signed in). */
+  @Post('register/google')
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 3_600_000 } })
+  async registerWithGoogle(
+    @Body(new ZodPipe(googleRegisterSchema)) body: z.infer<typeof googleRegisterSchema>,
+    @ReqMeta() meta: RequestMeta,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.registerPatientWithGoogle(body, meta);
+    if ('mfaRequired' in result) return result;
+    return this.respond(res, result);
   }
 
   @Post('register')

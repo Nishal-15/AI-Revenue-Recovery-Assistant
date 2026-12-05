@@ -7,6 +7,7 @@ import { AppointmentActions } from '@/components/admin/appointment-actions';
 import { PageTitle, statusTone } from '@/components/admin/shell';
 import { Badge, Card, EmptyState, Field, Input, Select, Skeleton } from '@/components/ui/primitives';
 import { useApiQuery } from '@/lib/api/hooks';
+import { useAreaBase } from '@/lib/area';
 import type { AppointmentDTO, DoctorDTO } from '@/lib/api/types';
 import { CLINIC_TZ, fmt, titleCase } from '@/lib/utils';
 
@@ -19,6 +20,7 @@ interface DaySchedule {
 
 /** Super Admin / front desk: any doctor's patient list for any clinic-local date. */
 export default function DoctorSchedules() {
+  const base = useAreaBase();
   const doctors = useApiQuery<DoctorDTO[]>(['doctors'], '/doctors');
   const [doctorId, setDoctorId] = useState('');
   const [date, setDate] = useState(localDateISO(new Date(), CLINIC_TZ));
@@ -55,7 +57,7 @@ export default function DoctorSchedules() {
             <div key={a.id} className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center">
               <p className="w-24 text-lg font-semibold text-ink-900">{fmt(a.startsAt, { hour: 'numeric', minute: '2-digit' })}</p>
               <div className="min-w-0 flex-1">
-                <Link href={`/admin/patients/${a.patient?.id}`} className="font-medium text-ink-900 hover:underline">
+                <Link href={`${base}/patients/${a.patient?.id}`} className="font-medium text-ink-900 hover:underline">
                   {a.patient?.firstName} {a.patient?.lastName}
                 </Link>{' '}
                 <span className="font-mono text-xs text-ink-400">{a.patient?.patientCode}</span>

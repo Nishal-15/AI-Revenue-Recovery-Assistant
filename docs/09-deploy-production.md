@@ -31,7 +31,7 @@ The API **refuses to start** in production if any setting is unsafe: no Redis, c
 ## 1. Supabase
 
 1. **Create a separate production project** (region Mumbai). Your current project holds development and test data; keep it for development.
-2. **Database password:** generate a strong one. Note the two connection strings from *Connect → ORMs → Prisma* (pooler 6543 / 5432) and add `sslmode=require` (see doc 07).
+2. **Database password:** generate a strong one. Note the **session pooler** address (port 5432) from *Connect → ORMs → Prisma*. `DIRECT_URL` = that address + `?sslmode=require`; `DATABASE_URL` = the same + `?sslmode=require&connection_limit=5&pool_timeout=20` (see doc 07: the pooler allows 15 clients; API 5 + worker 5 + engine 3).
 3. **Storage:** *Storage → New bucket* `patient-files`, **Private** (public OFF).
 4. **S3 access keys:** *Project Settings → Storage → S3 Connection*. Note the **Endpoint** (`https://<ref>.storage.supabase.co/storage/v1/s3`) and **Region**, then create an **access key** pair. These are the `S3_ENDPOINT`, `S3_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` values.
 5. **Data API:** *Project Settings → Data API* → **disable** it. The app never uses it, and migration `20261010000000` already locks it down. Do not expose the `anon` or `service_role` keys anywhere.

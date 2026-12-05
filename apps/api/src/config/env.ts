@@ -42,6 +42,15 @@ const schema = z.object({
   FIELD_ENCRYPTION_KEY: z
     .string()
     .refine((v) => Buffer.from(v, 'base64').length === 32, 'FIELD_ENCRYPTION_KEY must be 32 bytes base64'),
+  /**
+   * Key rotation: the key that was in FIELD_ENCRYPTION_KEY before the current one. Everything new is
+   * encrypted with the current key; data written with this one still decrypts. Remove it once
+   * `npm run keys:reencrypt` has re-encrypted everything (docs/13-security.md → Key rotation).
+   */
+  FIELD_ENCRYPTION_KEY_PREVIOUS: z
+    .string()
+    .refine((v) => Buffer.from(v, 'base64').length === 32, 'FIELD_ENCRYPTION_KEY_PREVIOUS must be 32 bytes base64')
+    .optional(),
 
   CLINIC_TIMEZONE: z.string().default('Asia/Kolkata'),
   CLINIC_STATE_CODE: z.string().length(2).default('33'), // GST state code — 33 = Tamil Nadu
@@ -94,9 +103,53 @@ const schema = z.object({
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
 
   // AI
-  ANTHROPIC_API_KEY: z.string().optional(),
-  AI_MODEL: z.string().default('claude-opus-5-5'),
+  /** Google Gemini API key (Google AI Studio). Use a paid-tier project: free-tier prompts may be used to improve Google's models. */
+  GEMINI_API_KEY: z.string().optional(),
+  /** Budget default: the flash-lite tier. */
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  /**
+   * Set to true once the Gemini project is on the paid tier (Google's terms: prompts are not used for
+   * training) and the clinic's data-processing terms cover it. Production refuses to start with any
+   * AI feature on until this is confirmed, because chats can contain patient information.
+   */
+  AI_DATA_PROCESSING_AGREEMENT: bool,
   AI_RECEPTIONIST_ENABLED: bool,
+  /** Booking assistant inside the patient portal (needs ANTHROPIC_API_KEY). */
+  AI_PORTAL_ASSISTANT_ENABLED: bool,
+  /** Voice booking agent (Gemini Live): staff can try it in the portal; phone calls come in a later phase. */
+  AI_VOICE_AGENT_ENABLED: bool,
+  /** A Gemini Live native-audio model (speaks Tamil, English and Hindi). */
+  GEMINI_LIVE_MODEL: z.string().default('gemini-2.5-flash-native-audio-preview-12-2025'),
+  /** The Live preview models are served on v1alpha. */
+  GEMINI_LIVE_API_VERSION: z.string().default('v1alpha'),
+  /**
+   * Thinking tokens per reply. 0 (off) answers faster and, in testing, avoided the preview model's
+   * intermittent "1007" disconnects; raise it only if the agent's reasoning falls short.
+   */
+  GEMINI_LIVE_THINKING_BUDGET: z.coerce.number().int().min(0).max(8192).default(0),
+  /** Prebuilt voice for the agent. */
+  GEMINI_LIVE_VOICE: z.string().default('Kore'),
+  /** Hard cap per call, in seconds (cost control). */
+  AI_VOICE_MAX_CALL_SECONDS: z.coerce.number().int().min(60).max(1800).default(600),
+  /** Silence (ms) after which the caller is taken to have finished speaking. Lower answers faster; too low cuts people off. */
+  AI_VOICE_SILENCE_MS: z.coerce.number().int().min(250).max(2000).default(500),
+  /** Calls at once per API instance (cost and load control). */
+  AI_VOICE_MAX_CONCURRENT: z.coerce.number().int().min(1).max(50).default(4),
+
+  /**
+   * "Sign in with Google" (optional): the OAuth 2.0 *Web* client ID from Google Cloud Console.
+   * The portal needs the same value as NEXT_PUBLIC_GOOGLE_CLIENT_ID. Without it the button is hidden.
+   */
+  GOOGLE_CLIENT_ID: z.string().min(20).optional(),
+
+  // Revenue Recovery module (optional). Same Supabase project as DATABASE_URL.
+  // Without these the "Revenue recovery" page explains it isn't set up; nothing else changes.
+  /** https://<project-ref>.supabase.co */
+  SUPABASE_URL: z.url().optional(),
+  /** Publishable (anon) key — public by design; Row Level Security limits what it can read. */
+  SUPABASE_ANON_KEY: z.string().min(20).optional(),
+  /** Secret (service_role) key — server only. Used to create the staff member's Revenue Recovery sign-in. */
+  SUPABASE_SERVICE_ROLE_KEY: z.string().min(20).optional(),
 
   // Compliance
   /** Indian Dental Council guidance: retain records ≥ 3 years; many clinics keep 7–10. */
@@ -111,6 +164,7 @@ export function productionProblems(e: Env): string[] {
   const p: string[] = [];
   const https = (u: string) => /^https:\/\//.test(u.trim());
   if (!e.REDIS_URL) p.push('REDIS_URL: required (rate limits, sign-in codes, locks and queues must be shared across instances)');
+  else if (!/^rediss:\/\//.test(e.REDIS_URL)) p.push('REDIS_URL: use the TLS address (rediss://…), e.g. Upstash Redis');
   if (e.EMAIL_PROVIDER === 'console') p.push('EMAIL_PROVIDER: must be smtp or ses — staff sign-in codes are emailed');
   if (e.NOTIFICATIONS_DRY_RUN) p.push('NOTIFICATIONS_DRY_RUN: must be false');
   if (e.STORAGE_DRIVER === 'local' && !e.STORAGE_DIR) p.push('STORAGE_DRIVER: use s3 (Supabase Storage), or set STORAGE_DIR to a persistent disk');
@@ -123,6 +177,10 @@ export function productionProblems(e: Env): string[] {
   if (e.JWT_ACCESS_SECRET === e.JWT_MFA_SECRET) p.push('JWT_MFA_SECRET: must differ from JWT_ACCESS_SECRET');
   if (/aesthetiq_local_only|change[-_]?me/i.test(`${e.DATABASE_URL} ${e.JWT_ACCESS_SECRET} ${e.JWT_MFA_SECRET}`)) p.push('Secrets/DATABASE_URL: still contain development placeholder values');
   if (!/sslmode=(require|verify-ca|verify-full)/.test(e.DATABASE_URL)) p.push('DATABASE_URL: add sslmode=require');
+  if (e.SUPABASE_URL && !https(e.SUPABASE_URL)) p.push('SUPABASE_URL: must be https://');
+  if (e.GEMINI_API_KEY && (e.AI_RECEPTIONIST_ENABLED || e.AI_PORTAL_ASSISTANT_ENABLED || e.AI_VOICE_AGENT_ENABLED) && !e.AI_DATA_PROCESSING_AGREEMENT) {
+    p.push('AI_DATA_PROCESSING_AGREEMENT: confirm the Gemini project is on the paid tier (no training on prompts) before patient chats are switched on');
+  }
   return p;
 }
 
@@ -130,7 +188,8 @@ let cached: Env | null = null;
 
 export function env(): Env {
   if (cached) return cached;
-  const parsed = schema.safeParse(process.env);
+  // A blank line in .env (KEY=) means "not set": the default applies and optional settings stay off.
+  const parsed = schema.safeParse(Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== '')));
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  • ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`Invalid environment configuration:\n${issues}`);

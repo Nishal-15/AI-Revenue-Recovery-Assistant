@@ -119,6 +119,28 @@ resource "cloudflare_ruleset" "rate_limit" {
       mitigation_timeout  = 300
     }
   }
+  rules {
+    action      = "block"
+    description = "Document download / upload scraping"
+    expression  = "(starts_with(http.request.uri.path, \"/api/v1/files\"))"
+    ratelimit {
+      characteristics     = ["cf.colo.id", "ip.src"]
+      period              = 60
+      requests_per_period = 90
+      mitigation_timeout  = 600
+    }
+  }
+  rules {
+    action      = "managed_challenge"
+    description = "Patient search / lookup enumeration"
+    expression  = "(starts_with(http.request.uri.path, \"/api/v1/patients/search\")) or (starts_with(http.request.uri.path, \"/api/v1/patients/lookup\")) or (starts_with(http.request.uri.path, \"/api/v1/patients/identify\")) or (starts_with(http.request.uri.path, \"/api/v1/search\"))"
+    ratelimit {
+      characteristics     = ["cf.colo.id", "ip.src"]
+      period              = 60
+      requests_per_period = 90
+      mitigation_timeout  = 300
+    }
+  }
 }
 
 # Cache: static marketing assets at the edge; never cache API or authenticated pages.

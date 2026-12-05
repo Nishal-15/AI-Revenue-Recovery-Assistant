@@ -43,3 +43,22 @@ describe('productionProblems', () => {
     expect(productionProblems({ ...safe, CLAMAV_HOST: undefined } as unknown as Env).join()).toContain('CLAMAV_HOST');
   });
 });
+
+describe('env()', () => {
+  it('treats blank settings as not set (copying .env.example never breaks start-up)', () => {
+    process.env.DATABASE_URL = 'postgresql://test';
+    process.env.JWT_ACCESS_SECRET = 'a'.repeat(48);
+    process.env.JWT_MFA_SECRET = 'b'.repeat(48);
+    process.env.FIELD_ENCRYPTION_KEY = Buffer.alloc(32, 1).toString('base64');
+    process.env.SUPABASE_URL = '';
+    process.env.FIELD_ENCRYPTION_KEY_PREVIOUS = '';
+    process.env.GEMINI_MODEL = '';
+    let e!: Env;
+    jest.isolateModules(() => {
+      e = (require('./env') as typeof import('./env')).env();
+    });
+    expect(e.SUPABASE_URL).toBeUndefined();
+    expect(e.FIELD_ENCRYPTION_KEY_PREVIOUS).toBeUndefined();
+    expect(e.GEMINI_MODEL).toBe('gemini-3.5-flash-lite');
+  });
+});

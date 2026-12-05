@@ -260,6 +260,8 @@ export interface PatientFileDTO {
   archivedAt?: string | null;
   archiveReason?: string | null;
   uploadedBy?: { firstName: string; lastName: string; role: string };
+  /** True for your own upload while it can still be deleted (see UPLOAD_DELETE_WINDOW_HOURS). */
+  canDelete?: boolean;
 }
 
 /** What an uploader (e.g. a nurse) sees after uploading — metadata only. */
@@ -272,6 +274,7 @@ export interface UploadReceiptDTO {
   scanStatus: string;
   mimeType: string;
   duplicate?: boolean;
+  canDelete?: boolean;
 }
 
 /** A patient's own released document. */
