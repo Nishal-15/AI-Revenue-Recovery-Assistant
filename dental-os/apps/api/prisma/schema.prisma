@@ -1,0 +1,1438 @@
+// ════════════════════════════════════════════════════════════════════════════
+//  äesthetiq foundation — Dental OS database schema
+//  PostgreSQL 16 · Prisma ORM
+//
+//  Conventions
+//  • ids are cuid() strings; tables are snake_case plural via @@map
+//  • money is integer paise (₹1 = 100 paise) — never floats
+//  • all timestamps are UTC (timestamptz); the clinic timezone lives in settings
+//  • PHI tables carry deletedAt for soft-delete; hard purge runs via the
+//    data-retention job after the statutory retention period
+//  • extra objects Prisma can't express (exclusion constraint against double
+//    booking, tsvector search columns, trigram indexes, audit immutability
+//    trigger) are in prisma/migrations/0002_constraints_search_audit
+// ════════════════════════════════════════════════════════════════════════════
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions", "fullTextSearchPostgres"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  // Pooled URL for the running app; DIRECT_URL (unpooled) is used by `prisma migrate`.
+  // Without a pooler (local Postgres) set both to the same value.
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+  extensions = [pgcrypto, pg_trgm, btree_gist, citext]
+}
+
+// ─────────────────────────────── Enums ───────────────────────────────
+
+enum Role {
+  SUPER_ADMIN
+  CLINIC_ADMIN
+  DOCTOR
+  RECEPTIONIST
+  NURSE
+  FINANCE
+  PATIENT
+}
+
+enum UserStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum Gender {
+  FEMALE
+  MALE
+  OTHER
+  UNDISCLOSED
+}
+
+enum ServiceCategory {
+  CONSULTATION
+  GENERAL
+  COSMETIC
+  ORTHODONTICS
+  IMPLANTOLOGY
+  ENDODONTICS
+  PEDIATRIC
+  PERIODONTICS
+  PROSTHODONTICS
+  ORAL_SURGERY
+  EMERGENCY
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+  CHECKED_IN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum AppointmentSource {
+  WEBSITE
+  PATIENT_PORTAL
+  RECEPTION
+  PHONE
+  WHATSAPP
+  AI_RECEPTIONIST
+  WALK_IN
+}
+
+enum ConsultationMode {
+  IN_CLINIC
+  VIRTUAL
+}
+
+enum ScheduleWindowKind {
+  WORK
+  BREAK
+}
+
+enum TimeBlockType {
+  EMERGENCY
+  LEAVE
+  MEETING
+  MAINTENANCE
+  OTHER
+}
+
+enum WaitingStatus {
+  WAITING
+  CALLED
+  IN_CHAIR
+  DONE
+  LEFT
+}
+
+enum NotificationChannel {
+  WHATSAPP
+  SMS
+  EMAIL
+  IN_APP
+}
+
+enum NotificationStatus {
+  QUEUED
+  /// handed to the provider right now
+  SENDING
+  /// a temporary failure; another attempt is scheduled
+  RETRY_SCHEDULED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  SKIPPED
+}
+
+enum AllergySeverity {
+  MILD
+  MODERATE
+  SEVERE
+  ANAPHYLAXIS
+}
+
+enum TreatmentPlanStatus {
+  DRAFT
+  PROPOSED
+  ACCEPTED
+  IN_PROGRESS
+  COMPLETED
+  DECLINED
+  CANCELLED
+}
+
+enum TreatmentItemStatus {
+  PLANNED
+  SCHEDULED
+  DONE
+  CANCELLED
+}
+
+enum FileKind {
+  XRAY
+  INTRAORAL_PHOTO
+  REPORT
+  PRESCRIPTION
+  CONSENT
+  OTHER
+  /// other radiology (OPG/CBCT exports, scans) besides intra-oral X-rays
+  RADIOLOGY
+  CASE_SHEET
+  TREATMENT_RECORD
+}
+
+enum ScanStatus {
+  PENDING
+  CLEAN
+  INFECTED
+  ERROR
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  VOID
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  UPI
+  NETBANKING
+  CHEQUE
+  BANK_TRANSFER
+  GATEWAY
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum RefundStatus {
+  REQUESTED
+  PROCESSED
+  FAILED
+}
+
+enum InstallmentStatus {
+  DUE
+  PAID
+  OVERDUE
+  WAIVED
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  BOOKED
+  CONVERTED
+  LOST
+}
+
+enum ContentStatus {
+  DRAFT
+  IN_REVIEW
+  PUBLISHED
+  ARCHIVED
+}
+
+enum MarketingKind {
+  SOCIAL_POST
+  BLOG
+  CAMPAIGN
+}
+
+// ─────────────────────────── Identity & access ───────────────────────────
+
+model User {
+  id                String     @id @default(cuid())
+  email             String     @unique @db.Citext
+  phone             String?    @unique
+  passwordHash      String
+  role              Role
+  status            UserStatus @default(ACTIVE)
+  firstName         String
+  lastName          String
+  /// AES-256-GCM encrypted TOTP secret (FieldEncryption) — never stored in clear
+  mfaSecretEnc      String?
+  mfaEnabled        Boolean    @default(false)
+  /// argon2 hashes of single-use recovery codes
+  mfaRecoveryHashes String[]   @default([])
+  failedLoginCount  Int        @default(0)
+  lockedUntil       DateTime?  @db.Timestamptz(3)
+  lastLoginAt       DateTime?  @db.Timestamptz(3)
+  lastLoginIp       String?
+  passwordChangedAt DateTime   @default(now()) @db.Timestamptz(3)
+  createdAt         DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime   @updatedAt @db.Timestamptz(3)
+
+  patient        Patient?
+  doctor         Doctor?
+  staffProfile   StaffProfile?
+  sessions       Session[]
+  inbox          InAppNotification[]
+  passwordResets PasswordReset[]
+  auditLogs      AuditLog[]
+  clinicalNotes  ClinicalNote[]
+  uploadedFiles  MedicalFile[]
+  reviewsCreated PatientReview[]     @relation("ReviewCreatedBy")
+
+  @@index([role, status])
+  @@map("users")
+}
+
+/// Refresh-token sessions with rotation + reuse detection (token family).
+model Session {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// sha256 of the opaque refresh token
+  tokenHash   String    @unique
+  familyId    String
+  userAgent   String?
+  ip          String?
+  expiresAt   DateTime  @db.Timestamptz(3)
+  rotatedAt   DateTime? @db.Timestamptz(3)
+  /// true once the one-time sign-in code was verified (carried across refreshes)
+  mfaVerified Boolean   @default(false)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("sessions")
+}
+
+model PasswordReset {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@map("password_resets")
+}
+
+model StaffProfile {
+  id           String       @id @default(cuid())
+  userId       String       @unique
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employeeCode String?      @unique
+  department   String?
+  designation  String?
+  joinedOn     DateTime?    @db.Date
+  shifts       StaffShift[]
+  createdAt    DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@map("staff_profiles")
+}
+
+model StaffShift {
+  id             String       @id @default(cuid())
+  staffProfileId String
+  staffProfile   StaffProfile @relation(fields: [staffProfileId], references: [id], onDelete: Cascade)
+  startsAt       DateTime     @db.Timestamptz(3)
+  endsAt         DateTime     @db.Timestamptz(3)
+  note           String?
+
+  @@index([staffProfileId, startsAt])
+  @@map("staff_shifts")
+}
+
+// ─────────────────────────────── Clinic ───────────────────────────────
+
+/// Key/value clinic configuration (timezone, GSTIN, opening hours, AI model weights…)
+model ClinicSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  updatedBy String?
+
+  @@map("clinic_settings")
+}
+
+model OpeningHour {
+  id          String @id @default(cuid())
+  dayOfWeek   Int // 0 = Sunday
+  startMinute Int
+  endMinute   Int
+
+  @@index([dayOfWeek])
+  @@map("opening_hours")
+}
+
+model Service {
+  id               String          @id @default(cuid())
+  slug             String          @unique
+  name             String
+  category         ServiceCategory
+  shortDescription String
+  description      String
+  durationMinutes  Int
+  bufferMinutes    Int             @default(15)
+  /// price shown on the website ("from ₹…"); treatment plans may override
+  basePricePaise   Int
+  /// 0 for exempt healthcare, 18 for cosmetic procedures
+  gstRate          Decimal         @default(0) @db.Decimal(4, 2)
+  sacCode          String          @default("999312")
+  isBookableOnline Boolean         @default(true)
+  isActive         Boolean         @default(true)
+  sortOrder        Int             @default(0)
+  seoTitle         String?
+  seoDescription   String?
+  createdAt        DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @db.Timestamptz(3)
+
+  doctors            DoctorService[]
+  appointments       Appointment[]
+  visitRequests      VisitRequest[]
+  treatmentPlanItems TreatmentPlanItem[]
+  invoiceItems       InvoiceItem[]
+
+  @@index([category, isActive])
+  @@map("services")
+}
+
+model Doctor {
+  id                   String   @id @default(cuid())
+  userId               String   @unique
+  user                 User     @relation(fields: [userId], references: [id])
+  slug                 String   @unique
+  title                String   @default("Dr.")
+  displayName          String
+  specialization       String
+  qualifications       String[]
+  /// State Dental Council registration number
+  registrationNumber   String
+  yearsOfExperience    Int      @default(0)
+  bio                  String
+  photoUrl             String?
+  languages            String[] @default(["English"])
+  isPublic             Boolean  @default(true)
+  acceptsOnlineBooking Boolean  @default(true)
+  colorHex             String   @default("#B8935A")
+  createdAt            DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @db.Timestamptz(3)
+
+  services        DoctorService[]
+  scheduleWindows ScheduleWindow[]
+  timeBlocks      TimeBlock[]
+  holidays        Holiday[]
+  appointments    Appointment[]
+  dailyDigests    DoctorDailyDigest[]
+  visitRequests   VisitRequest[]
+  treatmentPlans  TreatmentPlan[]
+  prescriptions   Prescription[]
+  reviews         PatientReview[]
+
+  @@map("doctors")
+}
+
+model DoctorService {
+  doctorId  String
+  serviceId String
+  doctor    Doctor  @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  service   Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@id([doctorId, serviceId])
+  @@map("doctor_services")
+}
+
+/// Weekly recurring windows: working hours (WORK) and breaks such as lunch (BREAK).
+model ScheduleWindow {
+  id          String             @id @default(cuid())
+  doctorId    String
+  doctor      Doctor             @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  kind        ScheduleWindowKind @default(WORK)
+  dayOfWeek   Int
+  startMinute Int
+  endMinute   Int
+  label       String?
+
+  @@index([doctorId, dayOfWeek])
+  @@map("schedule_windows")
+}
+
+/// One-off blocks. doctorId = null → clinic-wide (e.g. emergency chair, maintenance).
+model TimeBlock {
+  id          String        @id @default(cuid())
+  doctorId    String?
+  doctor      Doctor?       @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  type        TimeBlockType
+  startsAt    DateTime      @db.Timestamptz(3)
+  endsAt      DateTime      @db.Timestamptz(3)
+  reason      String?
+  createdById String?
+  createdAt   DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@index([doctorId, startsAt])
+  @@index([startsAt, endsAt])
+  @@map("time_blocks")
+}
+
+/// Full-day closures. doctorId = null → clinic holiday; otherwise doctor leave.
+model Holiday {
+  id       String   @id @default(cuid())
+  date     DateTime @db.Date
+  name     String
+  doctorId String?
+  doctor   Doctor?  @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@unique([date, doctorId])
+  @@map("holidays")
+}
+
+// ─────────────────────────────── Patients ───────────────────────────────
+
+/// Atomic per-year counter backing AF-YYYY-NNNNNN patient codes.
+model PatientSequence {
+  year      Int @id
+  lastValue Int @default(0)
+
+  @@map("patient_sequences")
+}
+
+model Patient {
+  id                    String                   @id @default(cuid())
+  /// AF-2026-000001
+  patientCode           String                   @unique
+  userId                String?                  @unique
+  user                  User?                    @relation(fields: [userId], references: [id])
+  firstName             String
+  lastName              String
+  email                 String?                  @db.Citext
+  phone                 String
+  /// phone in E.164 (+<country><number>) for exact, indexed lookup — see normalizePhone()
+  phoneE164             String?
+  dateOfBirth           DateTime?                @db.Date
+  gender                Gender                   @default(UNDISCLOSED)
+  addressLine           String?
+  city                  String?
+  stateCode             String?                  @db.Char(2)
+  postalCode            String?
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  bloodGroup            String?
+  referralSource        String?
+  whatsappOptIn         Boolean                  @default(true)
+  smsOptIn              Boolean                  @default(true)
+  emailOptIn            Boolean                  @default(true)
+  marketingOptIn        Boolean                  @default(false)
+  leadId                String?                  @unique
+  lead                  Lead?                    @relation(fields: [leadId], references: [id])
+  /// generated tsvector (see migration 0002) — searchable demographics
+  searchVector          Unsupported("tsvector")?
+  createdAt             DateTime                 @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime                 @updatedAt @db.Timestamptz(3)
+  deletedAt             DateTime?                @db.Timestamptz(3)
+
+  medicalHistory MedicalHistory?
+  dentalHistory  DentalHistory?
+  allergies      Allergy[]
+  medications    Medication[]
+  appointments   Appointment[]
+  visitRequests  VisitRequest[]
+  clinicalNotes  ClinicalNote[]
+  diagnoses      Diagnosis[]
+  dentalChart    DentalChartEntry[]
+  treatmentPlans TreatmentPlan[]
+  prescriptions  Prescription[]
+  files          MedicalFile[]
+  consents       ConsentRecord[]
+  invoices       Invoice[]
+  notifications  Notification[]
+  waitingEntries WaitingRoomEntry[]
+  reviews        PatientReview[]
+
+  @@index([phone])
+  @@index([phoneE164])
+  @@index([email])
+  @@index([lastName, firstName])
+  @@map("patients")
+}
+
+model MedicalHistory {
+  id            String   @id @default(cuid())
+  patientId     String   @unique
+  patient       Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  conditions    String[]
+  surgeries     String[]
+  isPregnant    Boolean?
+  smoker        Boolean?
+  bloodThinners Boolean?
+  notes         String?
+  updatedById   String?
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  @@map("medical_histories")
+}
+
+model DentalHistory {
+  id                 String    @id @default(cuid())
+  patientId          String    @unique
+  patient            Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  lastVisit          DateTime? @db.Date
+  chiefComplaint     String?
+  previousTreatments String[]
+  brushingFrequency  String?
+  sensitivity        Boolean?
+  bruxism            Boolean?
+  notes              String?
+  updatedById        String?
+  updatedAt          DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@map("dental_histories")
+}
+
+model Allergy {
+  id        String          @id @default(cuid())
+  patientId String
+  patient   Patient         @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  substance String
+  reaction  String?
+  severity  AllergySeverity
+  createdAt DateTime        @default(now()) @db.Timestamptz(3)
+
+  @@index([patientId])
+  @@map("allergies")
+}
+
+model Medication {
+  id        String   @id @default(cuid())
+  patientId String
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  name      String
+  dosage    String?
+  frequency String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([patientId])
+  @@map("medications")
+}
+
+// ─────────────────────────────── Appointments ───────────────────────────────
+
+model Appointment {
+  id                  String            @id @default(cuid())
+  /// short human reference shared with the patient, e.g. AQ-7K2M9P
+  reference           String            @unique
+  patientId           String
+  patient             Patient           @relation(fields: [patientId], references: [id])
+  doctorId            String
+  doctor              Doctor            @relation(fields: [doctorId], references: [id])
+  serviceId           String
+  service             Service           @relation(fields: [serviceId], references: [id])
+  startsAt            DateTime          @db.Timestamptz(3)
+  endsAt              DateTime          @db.Timestamptz(3)
+  /// chair turnover reserved after endsAt (copied from the service at booking time)
+  bufferMinutes       Int               @default(15)
+  status              AppointmentStatus @default(PENDING)
+  source              AppointmentSource @default(WEBSITE)
+  mode                ConsultationMode  @default(IN_CLINIC)
+  videoRoomUrl        String?
+  patientNotes        String?
+  internalNotes       String?
+  rejectionReason     String?
+  cancellationReason  String?
+  /// AI no-show risk 0–1 at booking time and its explanation
+  noShowRisk          Float?
+  noShowDrivers       String[]          @default([])
+  reminderConfirmedAt DateTime?         @db.Timestamptz(3)
+  approvedById        String?
+  approvedAt          DateTime?         @db.Timestamptz(3)
+  checkedInAt         DateTime?         @db.Timestamptz(3)
+  startedAt           DateTime?         @db.Timestamptz(3)
+  completedAt         DateTime?         @db.Timestamptz(3)
+  rescheduleCount     Int               @default(0)
+  createdById         String?
+  createdAt           DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @db.Timestamptz(3)
+
+  history       AppointmentEvent[]
+  waitingEntry  WaitingRoomEntry?
+  clinicalNotes ClinicalNote[]
+  diagnoses     Diagnosis[]
+  prescriptions Prescription[]
+  files         MedicalFile[]
+  notifications Notification[]
+  reminders     AppointmentReminder[]
+  visitRequest  VisitRequest?
+
+  @@index([doctorId, startsAt])
+  @@index([patientId, startsAt])
+  @@index([status, startsAt])
+  @@map("appointments")
+}
+
+model AppointmentEvent {
+  id            String             @id @default(cuid())
+  appointmentId String
+  appointment   Appointment        @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  fromStatus    AppointmentStatus?
+  toStatus      AppointmentStatus
+  actorId       String?
+  note          String?
+  metadata      Json?
+  createdAt     DateTime           @default(now()) @db.Timestamptz(3)
+
+  @@index([appointmentId, createdAt])
+  @@map("appointment_events")
+}
+
+model WaitingRoomEntry {
+  id            String        @id @default(cuid())
+  appointmentId String?       @unique
+  appointment   Appointment?  @relation(fields: [appointmentId], references: [id])
+  patientId     String
+  patient       Patient       @relation(fields: [patientId], references: [id])
+  /// daily token number shown on the waiting-room screen
+  token         Int
+  status        WaitingStatus @default(WAITING)
+  chair         String?
+  checkedInAt   DateTime      @default(now()) @db.Timestamptz(3)
+  calledAt      DateTime?     @db.Timestamptz(3)
+  seatedAt      DateTime?     @db.Timestamptz(3)
+  doneAt        DateTime?     @db.Timestamptz(3)
+
+  @@index([status, checkedInAt])
+  @@map("waiting_room_entries")
+}
+
+// ─────────────────────────── Electronic dental records ───────────────────────────
+
+model ClinicalNote {
+  id            String                   @id @default(cuid())
+  patientId     String
+  patient       Patient                  @relation(fields: [patientId], references: [id])
+  appointmentId String?
+  appointment   Appointment?             @relation(fields: [appointmentId], references: [id])
+  authorId      String
+  author        User                     @relation(fields: [authorId], references: [id])
+  subjective    String?
+  objective     String?
+  assessment    String?
+  plan          String?
+  /// signed notes are immutable; corrections are new addendum notes
+  signedAt      DateTime?                @db.Timestamptz(3)
+  addendumToId  String?
+  searchVector  Unsupported("tsvector")?
+  createdAt     DateTime                 @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime                 @updatedAt @db.Timestamptz(3)
+
+  @@index([patientId, createdAt])
+  @@map("clinical_notes")
+}
+
+model Diagnosis {
+  id            String       @id @default(cuid())
+  patientId     String
+  patient       Patient      @relation(fields: [patientId], references: [id])
+  appointmentId String?
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+  /// ICD-10 (K00–K14) or clinic code
+  code          String?
+  description   String
+  teeth         Int[]
+  diagnosedById String
+  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
+
+  @@index([patientId])
+  @@index([code])
+  @@map("diagnoses")
+}
+
+/// Odontogram, FDI notation. Latest entry per tooth is the current state.
+model DentalChartEntry {
+  id           String   @id @default(cuid())
+  patientId    String
+  patient      Patient  @relation(fields: [patientId], references: [id])
+  tooth        Int
+  surfaces     String[]
+  condition    String
+  notes        String?
+  recordedById String
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([patientId, tooth, createdAt])
+  @@map("dental_chart_entries")
+}
+
+model TreatmentPlan {
+  id                 String              @id @default(cuid())
+  patientId          String
+  patient            Patient             @relation(fields: [patientId], references: [id])
+  doctorId           String
+  doctor             Doctor              @relation(fields: [doctorId], references: [id])
+  title              String
+  notes              String?
+  status             TreatmentPlanStatus @default(DRAFT)
+  /// estimate snapshot (paise) at time of proposal
+  estimateTotalPaise Int                 @default(0)
+  proposedAt         DateTime?           @db.Timestamptz(3)
+  acceptedAt         DateTime?           @db.Timestamptz(3)
+  acceptedSignature  String?
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
+
+  items    TreatmentPlanItem[]
+  invoices Invoice[]
+
+  @@index([patientId, status])
+  @@map("treatment_plans")
+}
+
+model TreatmentPlanItem {
+  id             String              @id @default(cuid())
+  planId         String
+  plan           TreatmentPlan       @relation(fields: [planId], references: [id], onDelete: Cascade)
+  serviceId      String
+  service        Service             @relation(fields: [serviceId], references: [id])
+  teeth          Int[]
+  phase          Int                 @default(1)
+  quantity       Int                 @default(1)
+  unitPricePaise Int
+  discountPaise  Int                 @default(0)
+  gstRate        Decimal             @db.Decimal(4, 2)
+  status         TreatmentItemStatus @default(PLANNED)
+  notes          String?
+
+  @@index([planId])
+  @@map("treatment_plan_items")
+}
+
+model Prescription {
+  id            String       @id @default(cuid())
+  patientId     String
+  patient       Patient      @relation(fields: [patientId], references: [id])
+  doctorId      String
+  doctor        Doctor       @relation(fields: [doctorId], references: [id])
+  appointmentId String?
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+  notes         String?
+  /// rendered PDF stored in S3
+  fileId        String?      @unique
+  file          MedicalFile? @relation(fields: [fileId], references: [id])
+  issuedAt      DateTime     @default(now()) @db.Timestamptz(3)
+
+  items PrescriptionItem[]
+
+  @@index([patientId, issuedAt])
+  @@map("prescriptions")
+}
+
+model PrescriptionItem {
+  id             String       @id @default(cuid())
+  prescriptionId String
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  drug           String
+  strength       String?
+  dosage         String
+  frequency      String
+  durationDays   Int
+  instructions   String?
+
+  @@index([drug])
+  @@map("prescription_items")
+}
+
+/// X-rays, intraoral photos, reports, prescriptions, signed consents.
+/// Objects live in an SSE-KMS encrypted S3 bucket; uploads land in quarantine/
+/// and are only served after the malware scan marks them CLEAN.
+model MedicalFile {
+  id               String       @id @default(cuid())
+  patientId        String
+  patient          Patient      @relation(fields: [patientId], references: [id])
+  appointmentId    String?
+  appointment      Appointment? @relation(fields: [appointmentId], references: [id])
+  uploadedById     String
+  uploadedBy       User         @relation(fields: [uploadedById], references: [id])
+  kind             FileKind
+  fileName         String
+  mimeType         String
+  sizeBytes        Int
+  sha256           String
+  s3Key            String       @unique
+  scanStatus       ScanStatus   @default(PENDING)
+  scanDetail       String?
+  scannedAt        DateTime?    @db.Timestamptz(3)
+  description      String?
+  teeth            Int[]
+  takenAt          DateTime?    @db.Timestamptz(3)
+  /// released to the patient portal (explicit staff action; never by default)
+  visibleToPatient Boolean      @default(false)
+  releasedAt       DateTime?    @db.Timestamptz(3)
+  releasedById     String?
+  /// archived instead of deleted (retention); hidden from normal lists and from the patient
+  archivedAt       DateTime?    @db.Timestamptz(3)
+  archivedById     String?
+  archiveReason    String?
+  /// client idempotency key: a repeated submission returns the original record
+  uploadKey        String?      @unique
+  createdAt        DateTime     @default(now()) @db.Timestamptz(3)
+  /// set only when a failed security check discarded the file
+  deletedAt        DateTime?    @db.Timestamptz(3)
+
+  prescription Prescription?
+  consent      ConsentRecord?
+
+  @@index([patientId, kind, createdAt])
+  @@map("medical_files")
+}
+
+// ─────────────────────────────── Consent ───────────────────────────────
+
+model ConsentTemplate {
+  id        String   @id @default(cuid())
+  code      String // e.g. PRIVACY, TREATMENT_GENERAL, IMPLANT_SURGERY, PHOTO_MARKETING
+  version   Int
+  title     String
+  body      String
+  required  Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  records ConsentRecord[]
+
+  @@unique([code, version])
+  @@map("consent_templates")
+}
+
+model ConsentRecord {
+  id            String          @id @default(cuid())
+  patientId     String
+  patient       Patient         @relation(fields: [patientId], references: [id])
+  templateId    String
+  template      ConsentTemplate @relation(fields: [templateId], references: [id])
+  signatureName String
+  signedAt      DateTime        @default(now()) @db.Timestamptz(3)
+  ip            String?
+  userAgent     String?
+  /// sha256 of the exact template body the patient saw
+  bodyHash      String
+  withdrawnAt   DateTime?       @db.Timestamptz(3)
+  fileId        String?         @unique
+  file          MedicalFile?    @relation(fields: [fileId], references: [id])
+
+  @@index([patientId])
+  @@map("consent_records")
+}
+
+// ─────────────────────────────── Billing ───────────────────────────────
+
+model InvoiceSequence {
+  /// financial-year label, e.g. "2627"
+  fy        String @id
+  lastValue Int    @default(0)
+
+  @@map("invoice_sequences")
+}
+
+model Invoice {
+  id                     String         @id @default(cuid())
+  /// AF/2627/000123 — assigned when issued (drafts have none)
+  number                 String?        @unique
+  patientId              String
+  patient                Patient        @relation(fields: [patientId], references: [id])
+  treatmentPlanId        String?
+  treatmentPlan          TreatmentPlan? @relation(fields: [treatmentPlanId], references: [id])
+  status                 InvoiceStatus  @default(DRAFT)
+  placeOfSupplyStateCode String?        @db.Char(2)
+  subtotalPaise          Int
+  discountPaise          Int
+  taxablePaise           Int
+  cgstPaise              Int
+  sgstPaise              Int
+  igstPaise              Int
+  roundOffPaise          Int            @default(0)
+  totalPaise             Int
+  amountPaidPaise        Int            @default(0)
+  amountRefundedPaise    Int            @default(0)
+  dueDate                DateTime?      @db.Date
+  issuedAt               DateTime?      @db.Timestamptz(3)
+  notes                  String?
+  createdById            String
+  createdAt              DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime       @updatedAt @db.Timestamptz(3)
+
+  items    InvoiceItem[]
+  payments Payment[]
+  emiPlan  EmiPlan?
+
+  @@index([patientId, status])
+  @@index([status, dueDate])
+  @@index([issuedAt])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id             String   @id @default(cuid())
+  invoiceId      String
+  invoice        Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  serviceId      String?
+  service        Service? @relation(fields: [serviceId], references: [id])
+  description    String
+  sacCode        String?
+  quantity       Int
+  unitPricePaise Int
+  discountPaise  Int      @default(0)
+  gstRate        Decimal  @db.Decimal(4, 2)
+  taxablePaise   Int
+  cgstPaise      Int
+  sgstPaise      Int
+  igstPaise      Int
+  totalPaise     Int
+
+  @@index([invoiceId])
+  @@map("invoice_items")
+}
+
+model Payment {
+  id               String          @id @default(cuid())
+  invoiceId        String
+  invoice          Invoice         @relation(fields: [invoiceId], references: [id])
+  installmentId    String?
+  installment      EmiInstallment? @relation(fields: [installmentId], references: [id])
+  amountPaise      Int
+  method           PaymentMethod
+  status           PaymentStatus   @default(SUCCEEDED)
+  /// gateway order / payment ids, UPI ref, cheque no.
+  gatewayOrderId   String?         @unique
+  gatewayPaymentId String?         @unique
+  reference        String?
+  receivedById     String?
+  paidAt           DateTime        @default(now()) @db.Timestamptz(3)
+  createdAt        DateTime        @default(now()) @db.Timestamptz(3)
+
+  refunds Refund[]
+
+  @@index([invoiceId])
+  @@index([paidAt])
+  @@map("payments")
+}
+
+model Refund {
+  id              String       @id @default(cuid())
+  paymentId       String
+  payment         Payment      @relation(fields: [paymentId], references: [id])
+  amountPaise     Int
+  reason          String
+  status          RefundStatus @default(REQUESTED)
+  gatewayRefundId String?      @unique
+  issuedById      String
+  processedAt     DateTime?    @db.Timestamptz(3)
+  createdAt       DateTime     @default(now()) @db.Timestamptz(3)
+
+  @@index([paymentId])
+  @@map("refunds")
+}
+
+model EmiPlan {
+  id                    String   @id @default(cuid())
+  invoiceId             String   @unique
+  invoice               Invoice  @relation(fields: [invoiceId], references: [id])
+  provider              String
+  months                Int
+  annualInterestPercent Decimal  @default(0) @db.Decimal(5, 2)
+  downPaymentPaise      Int      @default(0)
+  financedPaise         Int
+  createdAt             DateTime @default(now()) @db.Timestamptz(3)
+
+  installments EmiInstallment[]
+
+  @@map("emi_plans")
+}
+
+model EmiInstallment {
+  id          String            @id @default(cuid())
+  planId      String
+  plan        EmiPlan           @relation(fields: [planId], references: [id], onDelete: Cascade)
+  sequence    Int
+  dueDate     DateTime          @db.Date
+  amountPaise Int
+  status      InstallmentStatus @default(DUE)
+  paidAt      DateTime?         @db.Timestamptz(3)
+
+  payments Payment[]
+
+  @@unique([planId, sequence])
+  @@index([status, dueDate])
+  @@map("emi_installments")
+}
+
+// ─────────────────────────── Notifications ───────────────────────────
+
+model Notification {
+  id                String                @id @default(cuid())
+  patientId         String?
+  patient           Patient?              @relation(fields: [patientId], references: [id])
+  appointmentId     String?
+  appointment       Appointment?          @relation(fields: [appointmentId], references: [id])
+  userId            String?
+  channel           NotificationChannel
+  template          String
+  recipient         String
+  payload           Json
+  status            NotificationStatus    @default(QUEUED)
+  provider          String?
+  providerMessageId String?
+  error             String?
+  attempts          Int                   @default(0)
+  /// idempotency key, e.g. reminder:apt_123:24h:WHATSAPP
+  dedupeKey         String?               @unique
+  scheduledFor      DateTime?             @db.Timestamptz(3)
+  sentAt            DateTime?             @db.Timestamptz(3)
+  deliveredAt       DateTime?             @db.Timestamptz(3)
+  createdAt         DateTime              @default(now()) @db.Timestamptz(3)
+  attemptLog        NotificationAttempt[]
+
+  @@index([patientId, createdAt])
+  @@index([status, createdAt])
+  @@index([providerMessageId])
+  @@map("notifications")
+}
+
+// ─────────────────────────── Marketing & CMS ───────────────────────────
+
+model Campaign {
+  id          String    @id @default(cuid())
+  name        String
+  channel     String
+  utmCampaign String    @unique
+  spendPaise  Int       @default(0)
+  startsOn    DateTime  @db.Date
+  endsOn      DateTime? @db.Date
+  notes       String?
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  leads Lead[]
+
+  @@map("campaigns")
+}
+
+model Lead {
+  id          String     @id @default(cuid())
+  name        String
+  phone       String
+  email       String?    @db.Citext
+  source      String // website, whatsapp, google-ads, instagram, referral, walk-in, ai-receptionist
+  utmSource   String?
+  utmMedium   String?
+  utmCampaign String?
+  campaignId  String?
+  campaign    Campaign?  @relation(fields: [campaignId], references: [id])
+  interest    String?
+  message     String?
+  status      LeadStatus @default(NEW)
+  createdAt   DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime   @updatedAt @db.Timestamptz(3)
+
+  patient Patient?
+
+  @@index([status, createdAt])
+  @@index([phone])
+  @@map("leads")
+}
+
+model BlogPost {
+  id             String        @id @default(cuid())
+  slug           String        @unique
+  title          String
+  excerpt        String
+  body           String
+  coverImageUrl  String?
+  authorDoctorId String?
+  tags           String[]
+  status         ContentStatus @default(DRAFT)
+  aiGenerated    Boolean       @default(false)
+  /// human reviewer — AI drafts can't be published without one
+  reviewedById   String?
+  publishedAt    DateTime?     @db.Timestamptz(3)
+  seoTitle       String?
+  seoDescription String?
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+
+  @@index([status, publishedAt])
+  @@map("blog_posts")
+}
+
+model Testimonial {
+  id              String        @id @default(cuid())
+  patientName     String
+  /// written consent to publish — required by the Dental Council of India code
+  consentRecordId String?
+  quote           String
+  treatment       String?
+  rating          Int?
+  status          ContentStatus @default(DRAFT)
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@map("testimonials")
+}
+
+model GalleryCase {
+  id              String        @id @default(cuid())
+  title           String
+  treatment       String
+  description     String?
+  beforeImageUrl  String
+  afterImageUrl   String
+  consentRecordId String?
+  status          ContentStatus @default(DRAFT)
+  sortOrder       Int           @default(0)
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@map("gallery_cases")
+}
+
+model MarketingDraft {
+  id           String        @id @default(cuid())
+  kind         MarketingKind
+  topic        String
+  channel      String?
+  content      Json
+  status       ContentStatus @default(DRAFT)
+  createdById  String
+  reviewedById String?
+  model        String
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@map("marketing_drafts")
+}
+
+model ContactMessage {
+  id        String    @id @default(cuid())
+  name      String
+  phone     String
+  email     String?
+  topic     String
+  message   String
+  handledAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@map("contact_messages")
+}
+
+// ─────────────────────────────── AI ───────────────────────────────
+
+model AiConversation {
+  id        String   @id @default(cuid())
+  channel   String   @default("web")
+  /// collected identity once the visitor shares it
+  patientId String?
+  leadId    String?
+  ip        String?
+  messages  Json // Anthropic.MessageParam[] transcript (PHI — retention-managed)
+  turnCount Int      @default(0)
+  escalated Boolean  @default(false)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@map("ai_conversations")
+}
+
+// ─────────────────────────────── Audit ───────────────────────────────
+
+/// Append-only, hash-chained audit trail. UPDATE/DELETE are blocked by a
+/// trigger (migration 0002); each row's hash covers the previous row's hash,
+/// so any tampering breaks the chain (verifiable via GET /audit/verify).
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id])
+  actorRole  Role?
+  action     String // e.g. patient.read, appointment.approve, auth.login.failed
+  entityType String?
+  entityId   String?
+  patientId  String?
+  ip         String?
+  userAgent  String?
+  requestId  String?
+  metadata   Json?
+  prevHash   String
+  hash       String   @unique
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([entityType, entityId])
+  @@index([patientId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}
+
+enum DayPeriod {
+  MORNING
+  AFTERNOON
+  EVENING
+}
+
+enum VisitRequestStatus {
+  PENDING
+  ALTERNATIVES_OFFERED
+  SCHEDULED
+  DECLINED
+  CANCELLED
+}
+
+/// A patient's request for a day + part of day. The clinic fixes the exact time
+/// (creating a confirmed Appointment) or offers alternative times.
+model VisitRequest {
+  id             String             @id @default(cuid())
+  reference      String             @unique
+  patientId      String
+  patient        Patient            @relation(fields: [patientId], references: [id])
+  serviceId      String
+  service        Service            @relation(fields: [serviceId], references: [id])
+  /// preferred doctor; null = any doctor
+  doctorId       String?
+  doctor         Doctor?            @relation(fields: [doctorId], references: [id])
+  date           DateTime           @db.Date
+  period         DayPeriod
+  patientNotes   String?
+  status         VisitRequestStatus @default(PENDING)
+  /// alternatives offered by the clinic: [{ doctorId, start }]
+  offeredOptions Json?
+  /// personal note from the clinic shown with the alternatives / decline
+  clinicMessage  String?
+  appointmentId  String?            @unique
+  appointment    Appointment?       @relation(fields: [appointmentId], references: [id])
+  handledById    String?
+  handledAt      DateTime?          @db.Timestamptz(3)
+  createdAt      DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime           @updatedAt @db.Timestamptz(3)
+
+  @@index([status, date])
+  @@index([patientId, status])
+  @@map("visit_requests")
+}
+
+/// Persistent, per-user in-app notification (the live stream only signals; this is the record).
+model InAppNotification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// e.g. appointment.confirmed, reminder, document.released
+  type      String
+  title     String
+  body      String?
+  /// in-app path to open, e.g. /portal/appointments
+  link      String?
+  /// one notification per (event, user)
+  dedupeKey String?   @unique
+  readAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+  @@map("in_app_notifications")
+}
+
+/// One delivery attempt of an external message (WhatsApp / SMS / email).
+model NotificationAttempt {
+  id                String       @id @default(cuid())
+  notificationId    String
+  notification      Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  attempt           Int
+  /// SENT | SKIPPED | FAILED | RETRY_SCHEDULED
+  outcome           String
+  provider          String?
+  providerMessageId String?
+  error             String?
+  startedAt         DateTime     @default(now()) @db.Timestamptz(3)
+  finishedAt        DateTime?    @db.Timestamptz(3)
+
+  @@index([notificationId])
+  @@map("notification_attempts")
+}
+
+enum ReminderRecipient {
+  PATIENT
+  DOCTOR
+}
+
+enum ReminderStatus {
+  PENDING
+  PROCESSING
+  SENT
+  SKIPPED
+  CANCELLED
+  FAILED
+}
+
+/// Durable appointment reminder (N hours before the confirmed start). Survives restarts and
+/// deploys; invalidated when the appointment is cancelled or moved; one row per
+/// (appointment, recipient, start time) via idempotencyKey.
+model AppointmentReminder {
+  id                  String            @id @default(cuid())
+  appointmentId       String
+  appointment         Appointment       @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  recipient           ReminderRecipient
+  /// the confirmed start this reminder was computed from (a reschedule makes it obsolete)
+  appointmentStartsAt DateTime          @db.Timestamptz(3)
+  dueAt               DateTime          @db.Timestamptz(3)
+  status              ReminderStatus    @default(PENDING)
+  idempotencyKey      String            @unique
+  attempts            Int               @default(0)
+  note                String?
+  processedAt         DateTime?         @db.Timestamptz(3)
+  createdAt           DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @db.Timestamptz(3)
+
+  @@index([status, dueAt])
+  @@index([appointmentId])
+  @@map("appointment_reminders")
+}
+
+/// The doctor's daily schedule summary: at most one per doctor per clinic-local date.
+model DoctorDailyDigest {
+  id               String   @id @default(cuid())
+  doctorId         String
+  doctor           Doctor   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  date             DateTime @db.Date
+  appointmentCount Int
+  sentAt           DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([doctorId, date])
+  @@map("doctor_daily_digests")
+}
+
+enum ReviewStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+/// A follow-up review date for a patient, scheduled by the clinic (Super Admin, Doctor or Nurse).
+/// The patient sees it only once a doctor is assigned, and may set their own reminder for it.
+model PatientReview {
+  id                String       @id @default(cuid())
+  patientId         String
+  patient           Patient      @relation(fields: [patientId], references: [id])
+  doctorId          String?
+  doctor            Doctor?      @relation(fields: [doctorId], references: [id])
+  /// clinic-local calendar date of the review
+  reviewDate        DateTime     @db.Date
+  /// optional part of the day (no exact time — the clinic confirms on the day)
+  period            DayPeriod?
+  /// short, non-clinical label the patient sees, e.g. "Post-treatment review"
+  purpose           String?
+  status            ReviewStatus @default(SCHEDULED)
+  createdById       String
+  createdBy         User         @relation("ReviewCreatedBy", fields: [createdById], references: [id])
+  /// when to remind the patient (set by the patient, or by staff on their behalf); null = no reminder
+  remindAt          DateTime?    @db.Timestamptz(3)
+  reminderSetByRole Role?
+  /// set when the reminder is claimed for sending — at most one reminder per remindAt
+  reminderSentAt    DateTime?    @db.Timestamptz(3)
+  completedAt       DateTime?    @db.Timestamptz(3)
+  cancelledAt       DateTime?    @db.Timestamptz(3)
+  cancelReason      String?
+  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@index([patientId, reviewDate])
+  @@index([doctorId, reviewDate])
+  @@index([status, reviewDate])
+  @@index([remindAt])
+  @@map("patient_reviews")
+}

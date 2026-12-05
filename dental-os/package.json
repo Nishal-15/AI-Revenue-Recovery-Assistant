@@ -1,0 +1,49 @@
+{
+  "name": "aesthetiq-foundation",
+  "version": "1.0.0",
+  "private": true,
+  "description": "äesthetiq foundation — luxury dental website + Dental OS",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "build:shared": "npm run build -w @aesthetiq/shared",
+    "build": "npm run build:shared && npm run build -w @aesthetiq/api && npm run build -w @aesthetiq/web && npm run build -w @aesthetiq/site",
+    "dev:api": "npm run build:shared && npm run start:dev -w @aesthetiq/api",
+    "dev:worker": "npm run start:worker:dev -w @aesthetiq/api",
+    "dev:web": "npm run build:shared && npm run dev -w @aesthetiq/web",
+    "dev:demo": "npm run build:shared && npm run dev:demo -w @aesthetiq/web",
+    "typecheck": "npm run build:shared && npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run build:shared && npm run test --workspaces --if-present",
+    "db:generate": "npm run prisma:generate -w @aesthetiq/api",
+    "db:migrate": "npm run prisma:migrate -w @aesthetiq/api",
+    "db:seed": "npm run prisma:seed -w @aesthetiq/api",
+    "format": "prettier --write \"**/*.{ts,tsx,js,json,md,css,yml}\"",
+    "admin:create": "npm run admin:create -w @aesthetiq/api",
+    "db:status": "npm run prisma:migrate:status -w @aesthetiq/api",
+    "dev:site": "npm run build:shared && npm run dev -w @aesthetiq/site",
+    "dev:site:demo": "npm run build:shared && npm run dev:demo -w @aesthetiq/site",
+    "verify:e2e": "npm run verify:e2e -w @aesthetiq/api",
+    "db:password": "npm run db:password -w @aesthetiq/api",
+    "db:verify-rls": "npm run db:verify-rls -w @aesthetiq/api",
+    "recovery:check": "npm run recovery:check -w @aesthetiq/api",
+    "security:frontend-secrets": "node scripts/check-frontend-secrets.mjs",
+    "dev:api:op": "op run --env-file=.env.1password -- npm run dev:api",
+    "dev:worker:op": "op run --env-file=.env.1password -- npm run dev:worker",
+    "db:migrate:op": "op run --env-file=.env.1password -- npm run db:migrate"
+  },
+  "devDependencies": {
+    "prettier": "^3.3.3",
+    "typescript": "~5.8.3"
+  },
+  "overrides": {
+    "@nestjs/swagger": {
+      "js-yaml": "^5.4.3"
+    }
+  }
+}

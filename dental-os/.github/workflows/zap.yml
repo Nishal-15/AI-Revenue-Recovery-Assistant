@@ -1,0 +1,39 @@
+name: OWASP ZAP
+
+# Dynamic application security testing (DAST) against STAGING — never production.
+# Set repository variables STAGING_APP_URL (Dental OS portal), STAGING_SITE_URL (public website) and
+# STAGING_API_URL (e.g. https://api-staging.yourdomain/api/v1/health/live). Skipped until they exist.
+# Findings are filed as a GitHub issue by the ZAP action; tune false positives in .zap/rules.tsv.
+on:
+  schedule:
+    - cron: "23 1 * * 0" # weekly
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Deploy]
+    types: [completed]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [STAGING_APP_URL, STAGING_SITE_URL, STAGING_API_URL]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip when the staging URL isn't configured
+        if: vars[matrix.target] == ''
+        run: echo "::notice::${{ matrix.target }} is not set — ZAP scan skipped."
+      - name: ZAP baseline scan (passive, safe for shared staging)
+        if: vars[matrix.target] != ''
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: ${{ vars[matrix.target] }}
+          rules_file_name: .zap/rules.tsv
+          cmd_options: "-a -j"
+          issue_title: "OWASP ZAP findings · ${{ matrix.target }}"
+          fail_action: true

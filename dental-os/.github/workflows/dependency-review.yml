@@ -1,0 +1,21 @@
+name: Dependency review
+
+# GitHub Advanced Security: blocks pull requests that add dependencies with known high/critical
+# vulnerabilities or disallowed licences. (Secret scanning with push protection and CodeQL are the
+# other GHAS parts: see codeql.yml and docs/13-security.md.)
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          deny-licenses: AGPL-1.0, AGPL-3.0, GPL-2.0, GPL-3.0
+          comment-summary-in-pr: on-failure

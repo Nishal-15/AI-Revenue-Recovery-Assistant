@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  // Non-incremental: nest's deleteOutDir wipes dist, and a stale .tsbuildinfo would otherwise skip re-emitting files.
+  "compilerOptions": { "incremental": false },
+  "exclude": ["node_modules", "dist", "src/**/*.spec.ts"]
+}

@@ -1,0 +1,127 @@
+# Render Blueprint — Dental OS backend (Singapore).
+#   API (public, https://api.yourdomain) · background worker · ClamAV (private) · Redis (private)
+# The portal and website are deployed on Vercel; the database and file storage are Supabase.
+#
+# Secrets marked `sync: false` are entered once in the Render dashboard when the Blueprint is
+# created — never commit them. See docs/09-deploy-production.md.
+
+envVarGroups:
+  - name: dentalos-shared
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CLINIC_TIMEZONE
+        value: Asia/Kolkata
+      # Generated once by Render (256-bit random). FIELD_ENCRYPTION_KEY encrypts every patient
+      # file — copy it into your password manager: if it is lost, stored files cannot be read.
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_MFA_SECRET
+        generateValue: true
+      - key: FIELD_ENCRYPTION_KEY
+        generateValue: true
+      # Supabase (pooled for the app, session pooler for migrations) — both with sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      # Email (Resend SMTP): smtps://resend:<RESEND_API_KEY>@smtp.resend.com:465
+      - key: EMAIL_PROVIDER
+        value: smtp
+      - key: SMTP_URL
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: NOTIFICATIONS_DRY_RUN
+        value: "false"
+      # Patient files → Supabase Storage (S3 protocol), private bucket, encrypted by the API first
+      - key: STORAGE_DRIVER
+        value: s3
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_BUCKET
+        value: patient-files
+      - key: S3_FORCE_PATH_STYLE
+        value: "true"
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      # Public URLs (your domain)
+      - key: APP_URL
+        sync: false
+      - key: WEBSITE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: ADMIN_ALERT_EMAIL
+        sync: false
+
+services:
+  - type: web
+    name: dentalos-api
+    runtime: docker
+    region: singapore
+    plan: starter
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health/ready
+    # Applies new migrations before each release (never resets data).
+    preDeployCommand: npx prisma migrate deploy
+    autoDeploy: true
+    envVars:
+      - fromGroup: dentalos-shared
+      - key: PORT
+        value: "4000"
+      # Render's load balancer is the single proxy hop in front of the API.
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: MALWARE_SCAN_MODE
+        value: clamav
+      - key: CLAMAV_HOST
+        fromService:
+          type: pserv
+          name: dentalos-clamav
+          property: host
+      - key: CLAMAV_PORT
+        value: "3310"
+      # Upstash Redis (TLS): rediss://default:<password>@<name>.upstash.io:6379 — from 1Password.
+      - key: REDIS_URL
+        sync: false
+      - key: HEALTH_TOKEN
+        generateValue: true
+
+  - type: worker
+    name: dentalos-worker
+    runtime: docker
+    region: singapore
+    plan: starter
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    dockerCommand: node dist/worker.js
+    autoDeploy: true
+    envVars:
+      - fromGroup: dentalos-shared
+      - key: MALWARE_SCAN_MODE
+        value: clamav
+      - key: CLAMAV_HOST
+        fromService:
+          type: pserv
+          name: dentalos-clamav
+          property: host
+      # Upstash Redis (TLS): rediss://default:<password>@<name>.upstash.io:6379 — from 1Password.
+      - key: REDIS_URL
+        sync: false
+
+  # Virus scanner for uploads. Private: reachable only from the API inside Render's network.
+  # ClamAV needs ~2 GB RAM for its signature database.
+  - type: pserv
+    name: dentalos-clamav
+    runtime: image
+    region: singapore
+    plan: standard
+    image:
+      url: docker.io/clamav/clamav:stable
+

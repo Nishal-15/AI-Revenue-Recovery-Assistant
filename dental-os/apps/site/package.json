@@ -1,0 +1,42 @@
+{
+  "name": "@aesthetiq/site",
+  "version": "1.0.0",
+  "private": true,
+  "description": "äesthetiq foundation — public marketing website (separate from the Dental OS portal)",
+  "scripts": {
+    "dev": "next dev --turbopack -p 3001",
+    "dev:demo": "cross-env NEXT_PUBLIC_DEMO_MODE=true next dev --turbopack -p 3001",
+    "build": "next build",
+    "build:demo": "cross-env NEXT_PUBLIC_DEMO_MODE=true next build",
+    "start": "next start -p 3001",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aesthetiq/shared": "1.0.0",
+    "@radix-ui/react-accordion": "^1.2.11",
+    "@radix-ui/react-dialog": "^1.1.14",
+    "@radix-ui/react-slot": "^1.2.3",
+    "@radix-ui/react-tabs": "^1.1.12",
+    "@tanstack/react-query": "^5.81.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "framer-motion": "^12.23.0",
+    "gsap": "^3.13.0",
+    "lucide-react": "^0.525.0",
+    "next": "^15.5.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tailwind-merge": "^3.3.1",
+    "zod": "^4.1.0",
+    "zustand": "^5.0.6"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.11",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "cross-env": "^7.0.3",
+    "tailwindcss": "^4.1.11",
+    "typescript": "~5.8.3"
+  }
+}

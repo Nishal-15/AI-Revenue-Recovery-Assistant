@@ -1,0 +1,164 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 22
+
+jobs:
+  quality:
+    name: Typecheck, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm }
+      - run: npm ci
+      - run: npm run build:shared
+      - run: npm run typecheck
+      - name: Unit tests (scheduling engine, GST, RBAC, TOTP, audit chain, guards)
+        run: npm test
+      - run: npx -w @aesthetiq/api prisma validate
+        env: { DATABASE_URL: "postgresql://x:x@localhost:5432/x" }
+      - run: npm run build -w @aesthetiq/api
+      - run: npm run build -w @aesthetiq/web
+        env: { NEXT_PUBLIC_SITE_URL: "https://aesthetiq.example" }
+      - run: npm run build -w @aesthetiq/site
+        env: { NEXT_PUBLIC_SITE_URL: "https://aesthetiq.example" }
+
+  database:
+    name: Migrations & seed against Postgres 16
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: aesthetiq }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U ci" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/aesthetiq
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm }
+      - run: npm ci && npm run build:shared
+      - name: Stand in for Supabase's API roles (so the RLS audit runs as on Supabase)
+        env: { PGPASSWORD: ci }
+        run: psql -h localhost -U ci -d aesthetiq -c "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;"
+      - name: Apply all migrations (incl. exclusion constraint, search indexes, audit triggers)
+        run: npx -w @aesthetiq/api prisma migrate deploy
+      - name: Schema drift check (migrations must match schema.prisma)
+        run: |
+          createdb -h localhost -U ci shadow || true
+          npx -w @aesthetiq/api prisma migrate diff \
+            --from-migrations prisma/migrations \
+            --to-schema-datamodel prisma/schema.prisma \
+            --shadow-database-url postgresql://ci:ci@localhost:5432/shadow --exit-code
+        env: { PGPASSWORD: ci }
+      - name: Seed
+        run: npx -w @aesthetiq/api tsx prisma/seed.ts
+        env: { SEED_ADMIN_PASSWORD: "Ci-Only-Password-123" }
+      - name: Double-booking constraint holds
+        env: { PGPASSWORD: ci }
+        run: |
+          psql -h localhost -U ci -d aesthetiq -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE d text; s text; p text; ok boolean := false;
+          BEGIN
+            SELECT id INTO d FROM doctors LIMIT 1;
+            SELECT id INTO s FROM services LIMIT 1;
+            INSERT INTO patients (id, "patientCode", "firstName", "lastName", phone, "updatedAt") VALUES ('ci_p', 'AF-2026-999999', 'CI', 'Test', '+919999999999', now()) RETURNING id INTO p;
+            INSERT INTO appointments (id, reference, "patientId", "doctorId", "serviceId", "startsAt", "endsAt", "updatedAt")
+              VALUES ('ci_a1', 'AQ-CI0001', p, d, s, '2030-01-07 05:00+00', '2030-01-07 06:00+00', now());
+            BEGIN
+              INSERT INTO appointments (id, reference, "patientId", "doctorId", "serviceId", "startsAt", "endsAt", "updatedAt")
+                VALUES ('ci_a2', 'AQ-CI0002', p, d, s, '2030-01-07 05:30+00', '2030-01-07 06:30+00', now());
+            EXCEPTION WHEN exclusion_violation THEN ok := true;
+            END;
+            IF NOT ok THEN RAISE EXCEPTION 'overlapping appointment was accepted'; END IF;
+          END $$;
+          SQL
+      - name: Audit log is append-only
+        env: { PGPASSWORD: ci }
+        run: |
+          psql -h localhost -U ci -d aesthetiq -c "INSERT INTO audit_logs (action, \"prevHash\", hash) VALUES ('ci.test', 'GENESIS', 'ci-hash')"
+          if psql -h localhost -U ci -d aesthetiq -c "DELETE FROM audit_logs"; then echo "DELETE was allowed" && exit 1; fi
+      - name: Database security audit (RLS on every table, no API-role access, least-privilege functions)
+        run: node apps/api/scripts/verify-rls.mjs
+
+  lighthouse:
+    name: Lighthouse (performance, SEO, a11y, best practices ≥ 95)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm }
+      - run: npm ci && npm run build:shared
+      - run: npm run build -w @aesthetiq/site
+        env: { NEXT_PUBLIC_SITE_URL: "http://localhost:3001", NEXT_PUBLIC_DEMO_MODE: "true" }
+      - name: Run Lighthouse CI (public website)
+        run: |
+          npm start -w @aesthetiq/site &
+          npx -y wait-on http://localhost:3001 --timeout 60000
+          npx -y @lhci/cli@0.14.x autorun --config=lighthouserc.json
+
+  security:
+    name: Security scans
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm }
+      - run: npm ci
+      - name: Dependency audit (high/critical fail the build)
+        run: npm audit --omit=dev --audit-level=high
+      - name: No server-only secrets in browser code
+        run: node scripts/check-frontend-secrets.mjs
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+      - name: Filesystem & IaC scan (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
+  terraform:
+    name: Terraform fmt & validate
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: infra/terraform } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: 1.9.8 }
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false
+      - run: terraform validate
+
+  images:
+    name: Build container images
+    runs-on: ubuntu-latest
+    needs: [quality]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with: { context: ., file: apps/api/Dockerfile, push: false, cache-from: type=gha, cache-to: "type=gha,mode=max" }
+      - uses: docker/build-push-action@v6
+        with: { context: ., file: apps/web/Dockerfile, push: false, build-args: "NEXT_PUBLIC_SITE_URL=https://aesthetiq.example", cache-from: type=gha, cache-to: "type=gha,mode=max" }
+      - uses: docker/build-push-action@v6
+        with: { context: ., file: apps/site/Dockerfile, push: false, build-args: "NEXT_PUBLIC_SITE_URL=https://aesthetiq.example", cache-from: type=gha, cache-to: "type=gha,mode=max" }
