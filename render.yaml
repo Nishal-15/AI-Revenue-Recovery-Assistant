@@ -15,14 +15,16 @@ envVarGroups:
         value: production
       - key: CLINIC_TIMEZONE
         value: Asia/Kolkata
-      # Generated once by Render (256-bit random). FIELD_ENCRYPTION_KEY encrypts every patient
-      # file — copy it into your password manager: if it is lost, stored files cannot be read.
+      # Signing keys: generated once by Render (256-bit random).
       - key: JWT_ACCESS_SECRET
         generateValue: true
       - key: JWT_MFA_SECRET
         generateValue: true
+      # Entered by hand, NOT generated: it must be the key the database's patient data is already
+      # encrypted with (the FIELD_ENCRYPTION_KEY in the clinic's .env / 1Password). A new key would
+      # make existing records and files unreadable. Keep it in the password manager.
       - key: FIELD_ENCRYPTION_KEY
-        generateValue: true
+        sync: false
       # Supabase (pooled for the app, session pooler for migrations) — both with sslmode=require
       - key: DATABASE_URL
         sync: false
