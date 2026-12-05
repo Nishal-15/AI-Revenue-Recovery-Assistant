@@ -4,6 +4,8 @@ WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY packages/shared/package.json packages/shared/
 COPY apps/web/package.json apps/web/
+# The Revenue Recovery module is installed from this vendored package (see apps/web/package.json).
+COPY vendor vendor
 RUN npm ci --workspace @aesthetiq/web --workspace @aesthetiq/shared --include-workspace-root
 
 FROM deps AS build

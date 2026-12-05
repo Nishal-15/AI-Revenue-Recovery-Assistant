@@ -25,6 +25,7 @@ The API **refuses to start** in production if any setting is unsafe: no Redis, c
 ## 0. Before you start
 
 - Code pushed to a **private** GitHub repository. Never commit `.env`; it is git-ignored.
+- **Repository layout:** in the GitHub repository the Dental OS lives in the **`dental-os/`** folder, next to the Revenue Recovery project. Paths below are given for this layout; the root-level `render.yaml` already points into `dental-os/`.
 - Accounts: GitHub, Vercel, Render, Resend. You already have Supabase and the domain.
 - A password manager for the secrets below.
 
@@ -49,7 +50,7 @@ The API **refuses to start** in production if any setting is unsafe: no Redis, c
 
 ## 3. Render (API, worker, scanner, Redis)
 
-1. Render → **New → Blueprint** → choose the repository. It reads `render.yaml` and creates **dentalos-api**, **dentalos-worker**, **dentalos-clamav** (private) and **dentalos-redis** (private), all in Singapore.
+1. Render → **New → Blueprint** → choose the repository. It reads the root `render.yaml` (which builds from `dental-os/` and redeploys only when files there change) and creates **dentalos-api**, **dentalos-worker**, **dentalos-clamav** (private) and **dentalos-redis** (private), all in Singapore.
 2. Fill the `sync: false` values when prompted:
 
    | Key | Value |
@@ -74,8 +75,8 @@ Create **two** Vercel projects from the same repository:
 
 | Project | Root Directory | Domain | Environment variables |
 |---|---|---|---|
-| dentalos-portal | `apps/web` | `app.yourdomain` | `NEXT_PUBLIC_API_URL=https://api.yourdomain`, `NEXT_PUBLIC_WEBSITE_URL=https://www.yourdomain`, `NEXT_PUBLIC_PORTAL_URL=https://app.yourdomain` |
-| dentalos-website | `apps/site` | `www.yourdomain` (+ apex redirect) | `NEXT_PUBLIC_API_URL=https://api.yourdomain`, `NEXT_PUBLIC_PORTAL_URL=https://app.yourdomain`, `NEXT_PUBLIC_SITE_URL=https://www.yourdomain` |
+| dentalos-portal | `dental-os/apps/web` | `app.yourdomain` | `NEXT_PUBLIC_API_URL=https://api.yourdomain`, `NEXT_PUBLIC_WEBSITE_URL=https://www.yourdomain`, `NEXT_PUBLIC_PORTAL_URL=https://app.yourdomain` |
+| dentalos-website | `dental-os/apps/site` | `www.yourdomain` (+ apex redirect) | `NEXT_PUBLIC_API_URL=https://api.yourdomain`, `NEXT_PUBLIC_PORTAL_URL=https://app.yourdomain`, `NEXT_PUBLIC_SITE_URL=https://www.yourdomain` |
 
 Each app's `vercel.json` already sets the monorepo install/build commands and the Singapore region. `NEXT_PUBLIC_*` values are public by design (just URLs). **Never** put a secret in a `NEXT_PUBLIC_` variable.
 

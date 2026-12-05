@@ -64,6 +64,12 @@ cd ../aesthetiq-foundation && npm install -w @aesthetiq/web ./vendor/dental-os-r
 
 Bump the module's `version` first so npm picks up the new file.
 
-## WhatsApp
+## Patient messages: only from the Dental OS
 
-Only one system can receive a WhatsApp number's webhook. The Dental OS receives it (doc 08). Until the module's follow-up templates (`enquiry_followup`, `followup_due`) are approved and a sending route is agreed, keep the engine without WhatsApp credentials (dry-run). Staff then send follow-ups with the **Send WhatsApp** button, which opens WhatsApp with the message ready.
+Patients get WhatsApp, SMS and email from **one** system: the Dental OS (confirmations, reminders, follow-ups; doc 08 and doc 10). Revenue Recovery sends nothing:
+
+- **The module** hides its Messages tab, its automatic WhatsApp settings and the **Send WhatsApp** buttons. On **Today**, staff **call** the patient (or message them from the Dental OS), then mark the item **Done** or **Snooze** it.
+- **The engine** plans no automatic messages for the clinic linked to the Dental OS and never sends for it; anything left waiting is cancelled on its next run.
+- **The database** refuses any new outgoing message for that clinic (migration `20261205000012`), so nothing can slip through.
+
+**Existing installs:** in the Supabase *SQL Editor*, run `revenue-recovery/supabase/migrations/20261205000012_dental_os_sends_patient_messages.sql` once. It also cancels any message still waiting. (New installs get it from `setup_all_in_one.sql`.) Keep the engine without WhatsApp credentials.
