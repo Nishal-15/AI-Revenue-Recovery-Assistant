@@ -26,6 +26,14 @@ const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 /** Tools that change something: they only prepare, and run after the caller's yes (ConfirmationGate). */
 const NEEDS_CONFIRMATION = new Set(['book_appointment', 'reschedule_appointment', 'cancel_appointment']);
 
+/** The model sometimes drops the time zone; a bare date-time is clinic time (IST). */
+const clinicTime = z.preprocess((v) => {
+  if (typeof v !== 'string') return v;
+  const t = v.trim().replace(' ', 'T');
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?(\.\d+)?$/.exec(t);
+  return m ? `${m[1]}${m[2] ?? ':00'}+05:30` : t;
+}, z.iso.datetime({ offset: true }));
+
 const inputs = {
   verify_caller: z.object({ date_of_birth: isoDate.optional(), full_name: z.string().trim().max(160).optional() }),
   find_available_slots: z.object({
@@ -37,12 +45,12 @@ const inputs = {
   book_appointment: z.object({
     service_id: z.string().max(40),
     doctor_id: z.string().max(40),
-    start: z.iso.datetime({ offset: true }),
+    start: clinicTime,
     first_name: z.string().trim().min(1).max(80).optional(),
     last_name: z.string().trim().min(1).max(80).optional(),
     notes: z.string().trim().max(500).optional(),
   }),
-  reschedule_appointment: z.object({ appointment_id: z.string().max(40), new_start: z.iso.datetime({ offset: true }) }),
+  reschedule_appointment: z.object({ appointment_id: z.string().max(40), new_start: clinicTime }),
   cancel_appointment: z.object({ appointment_id: z.string().max(40), reason: z.string().trim().max(300).optional() }),
   transfer_to_reception: z.object({ urgency: z.enum(['EMERGENCY', 'HIGH', 'NORMAL']), summary: z.string().trim().max(1000) }),
 };
@@ -82,6 +90,10 @@ interface Candidate {
 /** Per-call state the tools read and update. */
 interface CallState {
   conversationId: string;
+  /** Active treatments, loaded once at the start of the call. */
+  services: { id: string; name: string; durationMinutes: number; basePricePaise: number; isBookableOnline: boolean }[];
+  /** Active doctors (id and name), for matching a doctor named instead of an id. */
+  doctors: { id: string; title: string | null; displayName: string }[];
   callerPhone: string;
   candidates: Candidate[];
   verifiedPatientId?: string;
@@ -154,8 +166,8 @@ export class VoiceAgentService {
     }
     this.active++;
 
-    // Both lookups at once: every round trip here delays the greeting.
-    const [candidates, convo] = await Promise.all([
+    // All lookups at once: every round trip here delays the greeting.
+    const [candidates, convo, services, doctors] = await Promise.all([
       this.prisma.patient.findMany({
         where: { deletedAt: null, OR: [{ phoneE164: ticket.callerPhone }, { phone: ticket.callerPhone }] },
         select: { id: true, firstName: true, lastName: true, dateOfBirth: true },
@@ -163,9 +175,17 @@ export class VoiceAgentService {
         take: 5,
       }),
       this.prisma.aiConversation.create({ data: { channel: VOICE_CHANNEL, messages: [] } }),
+      this.prisma.service.findMany({
+        where: { isActive: true },
+        orderBy: { sortOrder: 'asc' },
+        select: { id: true, name: true, durationMinutes: true, basePricePaise: true, isBookableOnline: true },
+      }),
+      this.prisma.doctor.findMany({ select: { id: true, title: true, displayName: true } }),
     ]);
     const state: CallState = {
       conversationId: convo.id,
+      services,
+      doctors,
       callerPhone: ticket.callerPhone,
       candidates,
       verifyAttempts: 0,
@@ -228,6 +248,7 @@ export class VoiceAgentService {
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           functionResponses.push({ id: c.id, name, response: { error: message } });
+          this.logger.warn(`Voice call ${state.conversationId}: ${name} failed: ${message.slice(0, 300)}`);
           transport.sendEvent({ type: 'action', name, ok: false, detail: message.slice(0, 200) });
         }
       }
@@ -285,7 +306,12 @@ export class VoiceAgentService {
           responseModalities: [Modality.AUDIO],
           systemInstruction: VOICE_AGENT_SYSTEM,
           tools: [{ functionDeclarations: VOICE_AGENT_TOOLS }],
-          inputAudioTranscription: {},
+          // Only the clinic's languages (otherwise English said with an Indian accent can come out in
+          // Telugu or Malayalam letters), plus the clinic's own words.
+          inputAudioTranscription: {
+            languageCodes: ['ta-IN', 'en-IN', 'hi-IN'],
+            customVocabulary: ['Aesthetiq Foundation', 'Aria', ...services.map((x) => x.name), ...doctors.map((d) => d.displayName)].slice(0, 100),
+          },
           outputAudioTranscription: {},
           thinkingConfig: { thinkingBudget: e.GEMINI_LIVE_THINKING_BUDGET },
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: e.GEMINI_LIVE_VOICE } } },
@@ -327,7 +353,9 @@ export class VoiceAgentService {
                 candidates.length
                   ? `matches ${candidates.length === 1 ? 'a patient' : `${candidates.length} patients (a family number)`} on file — verify with their date of birth before sharing anything`
                   : 'NOT on file — this is a new caller. Do not ask for a date of birth; just help them book and take their name'
-              }. Greet the caller now.]`,
+              }. Treatments (id · name · from price · minutes): ${services
+                .map((x) => `${x.id} · ${x.name} · ${formatINR(x.basePricePaise)} · ${x.durationMinutes}${x.isBookableOnline ? '' : ' · not bookable by phone'}`)
+                .join('; ')}. Use these ids directly; no need to call list_services. Greet the caller now.]`,
             },
           ],
         },
@@ -393,8 +421,27 @@ export class VoiceAgentService {
     return list.length ? { upcoming_appointments: list } : { upcoming_appointments: [], note: 'No upcoming appointments. Offer to book one.' };
   }
 
+  /** The model sometimes passes a name ("Hygiene & Airflow Cleaning", "Dr. Sandosh") where an id belongs. */
+  private resolveIds(raw: unknown, state: CallState): unknown {
+    if (!raw || typeof raw !== 'object') return raw;
+    const a = { ...(raw as Record<string, unknown>) };
+    const norm = (t: string) => t.toLowerCase().replace(/^dr\.?\s*/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    if (typeof a.service_id === 'string' && !state.services.some((x) => x.id === a.service_id)) {
+      const n = norm(a.service_id);
+      const hit = state.services.find((x) => norm(x.name) === n) ?? state.services.find((x) => norm(x.name).includes(n) || n.includes(norm(x.name)));
+      if (hit) a.service_id = hit.id;
+    }
+    if (typeof a.doctor_id === 'string' && !state.doctors.some((d) => d.id === a.doctor_id)) {
+      const n = norm(a.doctor_id);
+      const hit = state.doctors.find((d) => norm(d.displayName) === n) ?? state.doctors.find((d) => norm(d.displayName).includes(n) || n.includes(norm(d.displayName)));
+      if (hit) a.doctor_id = hit.id;
+    }
+    return a;
+  }
+
   /** Changes go through the confirmation gate; everything else runs straight away. */
   async runTool(name: string, raw: unknown, state: CallState, transport: VoiceTransport): Promise<unknown> {
+    raw = this.resolveIds(raw, state);
     if (name === 'confirm_action') {
       const pending = await this.gate.take(state.conversationId, state.callerTurn);
       return this.execute(pending.action, pending.args, state, transport);
@@ -418,6 +465,7 @@ export class VoiceAgentService {
       let who: string;
       if (state.verifiedPatientId) who = 'for the verified caller';
       else if (a.first_name && a.last_name) who = `for ${a.first_name} ${a.last_name} (new patient)`;
+      else if (a.first_name) throw new Error('A last name is needed for a new patient. Ask once for their last name (an initial is fine), then call book_appointment again.');
       else throw new Error('Verify the caller first (verify_caller), or for someone new ask for their first and last name.');
       return `${service.name} with ${doctorName(doctor)}, ${formatWhen(new Date(a.start))}, ${who}. The clinic confirms it by WhatsApp or SMS.`;
     }
@@ -458,10 +506,8 @@ export class VoiceAgentService {
         // Returned together so the agent never needs a second, chained call (and never guesses).
         return { verified: true, first_name: match.firstName, ...(await this.upcoming(match.id)) };
       }
-      case 'list_services': {
-        const services = await this.prisma.service.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
-        return services.map((s) => ({ id: s.id, name: s.name, duration_minutes: s.durationMinutes, from_price: formatINR(s.basePricePaise), bookable_by_phone: s.isBookableOnline }));
-      }
+      case 'list_services':
+        return state.services.map((s) => ({ id: s.id, name: s.name, duration_minutes: s.durationMinutes, from_price: formatINR(s.basePricePaise), bookable_by_phone: s.isBookableOnline }));
       case 'find_available_slots': {
         const i = this.parse(name, raw);
         const res = await this.availability.availability({ serviceId: i.service_id, doctorId: i.doctor_id, from: i.from_date, days: 5, preference: i.preference ?? 'ANY' });

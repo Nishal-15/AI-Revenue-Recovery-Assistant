@@ -37,8 +37,11 @@ function setup(opts: { onFile?: boolean } = {}) {
       delete: jest.fn(),
     },
     aiConversation: { create: jest.fn(async () => ({ id: 'c1' })), update: jest.fn(async (_args: unknown) => ({})) },
-    service: { findFirst: jest.fn(async () => ({ name: 'Consultation' })), findMany: jest.fn(async () => []) },
-    doctor: { findUnique: jest.fn(async () => ({ title: 'Dr.', displayName: 'Meera Nair' })) },
+    service: {
+      findFirst: jest.fn(async () => ({ name: 'Consultation' })),
+      findMany: jest.fn(async () => [{ id: 'svc1', name: 'Hygiene & Airflow Cleaning', durationMinutes: 45, basePricePaise: 350000, isBookableOnline: true }]),
+    },
+    doctor: { findUnique: jest.fn(async () => ({ title: 'Dr.', displayName: 'Meera Nair' })), findMany: jest.fn(async () => [{ id: 'd1', title: 'Dr.', displayName: 'Meera Nair' }]) },
   };
   const booked = { reference: 'AQ-123456', status: 'PENDING', startsAt: new Date('2026-12-07T04:30:00Z'), patientId: 'p1', service: { name: 'Consultation' }, doctor: { title: 'Dr.', displayName: 'Meera Nair' } };
   const appointments = { book: jest.fn(async () => booked), forPatient: jest.fn(async () => []), reschedule: jest.fn(), cancel: jest.fn() };
@@ -158,6 +161,27 @@ describe('Voice booking agent', () => {
     expect(texts[0]).toMatch(/ending 3210/);
     expect(JSON.stringify(saved.data.messages)).not.toContain('+919876543210');
     expect(s.events).toContainEqual({ type: 'ended', reason: 'caller_hung_up' });
+  });
+
+  it('accepts a time without a time zone (clinic time) and names instead of ids', async () => {
+    const s = setup();
+    const call = await s.service.startCall(ticket, s.transport);
+    const kickoff = s.session.sendClientContent.mock.calls[0]![0].turns[0].parts[0].text as string;
+    expect(kickoff).toContain('svc1 · Hygiene & Airflow Cleaning'); // treatments come with the call, no lookup needed
+    await s.callTool('verify_caller', { date_of_birth: '1990-04-12' });
+    const r = await s.callTool('book_appointment', { service_id: 'Hygiene & Airflow Cleaning', doctor_id: 'Dr. Meera Nair', start: '2026-12-07T17:30' });
+    expect(r.result).toMatchObject({ status: 'NEEDS_CONFIRMATION' });
+    s.callerSays('yes');
+    await s.callTool('confirm_action');
+    expect((s.appointments.book.mock.calls[0] as unknown[])[0]).toMatchObject({ serviceId: 'svc1', doctorId: 'd1', start: '2026-12-07T17:30:00+05:30' });
+    call!.hangUp();
+  });
+
+  it('asks for the last name when a new caller gives only one name', async () => {
+    const s = setup({ onFile: false });
+    const call = await s.service.startCall(ticket, s.transport);
+    expect((await s.callTool('book_appointment', { ...slot, first_name: 'Nishal' })).error).toMatch(/last name/);
+    call!.hangUp();
   });
 
   it('transfers to reception and alerts the clinic', async () => {

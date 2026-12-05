@@ -172,7 +172,8 @@ async function main() {
   const total = [...a.values()].reduce((x, y) => x + y, 0) + [...b.values()].reduce((x, y) => x + y, 0);
   const similarity = total ? (2 * common) / total : 0;
   check(`the agent heard the caller’s Tamil audio (${Math.round(similarity * 100)}% similar to what was said)`, similarity >= 0.6);
-  check('the agent answered and used its clinic tools', agent.join('').length > 120 && events.some((e) => e.type === 'action' && e.ok));
+  // Tools are optional here: the treatment list now comes with the call, so a first answer may need no lookup.
+  check('the agent answered the caller', agent.join('').length > 120 && !events.some((e) => e.type === 'action' && !e.ok));
   check(`the agent spoke (${(agentAudio / 48000).toFixed(1)} s of audio)`, agentAudio > 48000);
   check('nothing was booked', !events.some((e) => e.type === 'booked'));
   check(`the call ended cleanly (${reason}, ${((Date.now() - t1) / 1000).toFixed(0)} s)`, reason === 'caller_hung_up');
